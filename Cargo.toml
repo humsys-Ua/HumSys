@@ -6,8 +6,7 @@ authors = ["humsys-Ua", "Orion AI Architect"]
 description = "Multi-personality microkernel OS with isolated driver phantoms"
 
 [dependencies]
-uefi = "0.32.0"
-uefi-services = "0.25.0"
+uefi = { version = "0.32.0", features = ["panic_handler", "logger"] }
 log = "0.4.22"
 
 [profile.dev]
@@ -16,4 +15,3 @@ panic = "abort"
 [profile.release]
 panic = "abort"
 lto = true
-
