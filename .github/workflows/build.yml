@@ -1,0 +1,30 @@
+name: Build HumSys UEFI Kernel
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Завантаження коду репозиторію
+        uses: actions/checkout@v4
+
+      - name: Встановлення компілятора Rust та цілі UEFI
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-uefi
+
+      - name: Компіляція мікроядра HumSys (.efi)
+        run: cargo build --release --target x86_64-unknown-uefi
+
+      - name: Збереження готового образу ядра (Artifact)
+        uses: actions/upload-artifact@v4
+        with:
+          name: HumSys-UEFI-Kernel-v0.1
+          path: target/x86_64-unknown-uefi/release/hum_sys.efi
+
