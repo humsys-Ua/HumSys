@@ -4,7 +4,6 @@
 mod ipc;
 mod scanner;
 
-use core::time::Duration;
 use ipc::{HardwareCommand, IpcMessage, RouteMode, RustOrchestrator};
 use log::info;
 use scanner::{MagicScanner, PhantomTarget};
@@ -58,6 +57,6 @@ fn main() -> Status {
         info!("[System] Усі примари ізольовані. Конфліктів обладнання немає.");
     }
 
-    boot::stall(Duration::from_secs(10));
+    boot::stall(10_000_000);
     Status::SUCCESS
 }
