@@ -2,60 +2,68 @@
 #![no_main]
 
 mod ipc;
+mod memory;
 mod scanner;
 
 use ipc::{HardwareCommand, IpcMessage, RouteMode, RustOrchestrator};
 use log::info;
+use memory::MemoryManager;
 use scanner::{MagicScanner, PhantomTarget};
 use uefi::prelude::*;
 
 #[entry]
 fn main() -> Status {
-    // 1. Ініціалізація базових сервісів UEFI
+    // 1. Ініціалізація сервісів UEFI
     uefi::helpers::init().expect("Помилка ініціалізації UEFI сервісів");
 
     info!("==================================================");
-    info!("   HumSys Microkernel v0.1.0 запущено!            ");
-    info!("   Архітектура: Multi-Personality Rust Core       ");
+    info!("   HumSys Microkernel v0.2.0 запущено!            ");
+    info!("   Модулі: Scanner + Rust IPC + Memory Isolation  ");
     info!("==================================================");
 
-    // 2. Тест сканера: імітуємо одночасний запуск гри Windows та програми Linux
-    let win_exe_header = [0x4D, 0x5A, 0x90, 0x00];
-    let lin_elf_header = [0x7F, 0x45, 0x4C, 0x46];
+    // 2. Ініціалізація менеджера пам'яті (старт з адреси 0x0100_0000 = 16 МБ)
+    let mut mem_manager = MemoryManager::new(0x0100_0000);
 
-    let win_phantom = MagicScanner::identify(&win_exe_header);
-    let lin_phantom = MagicScanner::identify(&lin_elf_header);
+    // 3. Сканування файлів та запуск Примар
+    let win_phantom = MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00]);
+    let lin_phantom = MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46]);
 
-    info!("[Loader] Знайдено: {}", MagicScanner::phantom_name(win_phantom));
-    info!("[Loader] Знайдено: {}", MagicScanner::phantom_name(lin_phantom));
+    // Виділяємо 512 МБ із прямим доступом (DMA) для гри Windows та 128 МБ для програми Linux
+    let win_mem = mem_manager
+        .allocate_sandbox(win_phantom, 512, true)
+        .expect("Не вдалося виділити пам'ять для Windows Phantom");
+    let lin_mem = mem_manager
+        .allocate_sandbox(lin_phantom, 128, false)
+        .expect("Не вдалося виділити пам'ять для Linux Phantom");
 
-    // 3. Тест єдиної шини Rust IPC та квотованого Швидкісного тунелю
+    info!(
+        "[Memory] Windows Sandbox #{}: 512 MB (Адреса: {:#X}, DMA: {})",
+        win_mem.id, win_mem.base_addr, win_mem.is_dma_allowed
+    );
+    info!(
+        "[Memory] Linux Sandbox   #{}: 128 MB (Адреса: {:#X}, DMA: {})",
+        lin_mem.id, lin_mem.base_addr, lin_mem.is_dma_allowed
+    );
+    info!("[Memory] Загалом ізольовано: {} MB RAM", mem_manager.allocated_mb());
+
+    // 4. Тест безпеки: перевіряємо, чи може Linux-примара залізти в пам'ять Windows
+    let intrusion_attempt = mem_manager.verify_access(lin_mem.id, win_mem.base_addr + 64);
+    if !intrusion_attempt {
+        info!("[Security] Заблоковано спробу доступу Linux Phantom до пам'яті Windows!");
+    }
+
+    // 5. Робота через шину Rust IPC та Швидкісний тунель
     let game_msg = IpcMessage {
         source_phantom: win_phantom,
         route: RouteMode::TurboTunnel { gpu_quota_percent: 80 },
         command: HardwareCommand::GpuRenderFrame {
-            buffer_id: 1,
+            buffer_id: win_mem.id as u32,
             width: 1920,
             height: 1080,
         },
     };
 
-    let linux_app_msg = IpcMessage {
-        source_phantom: lin_phantom,
-        route: RouteMode::SafeRustBus,
-        command: HardwareCommand::StorageAccess {
-            sector: 1024,
-            bytes_len: 4096,
-            is_write: true,
-        },
-    };
-
-    info!("[Windows Phantom -> GPU] {}", RustOrchestrator::dispatch(game_msg));
-    info!("[Linux Phantom -> NVMe]  {}", RustOrchestrator::dispatch(linux_app_msg));
-
-    if win_phantom == PhantomTarget::WindowsPE && lin_phantom == PhantomTarget::LinuxELF {
-        info!("[System] Усі примари ізольовані. Конфліктів обладнання немає.");
-    }
+    info!("[IPC -> GPU] {}", RustOrchestrator::dispatch(game_msg));
 
     boot::stall(10_000_000);
     Status::SUCCESS
