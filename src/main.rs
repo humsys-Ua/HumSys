@@ -17,6 +17,7 @@ mod ipc;
 mod loader;
 mod memory;
 mod pkg_fetcher;
+mod plugin_bus;
 mod power_thermal;
 mod scanner;
 mod scheduler;
@@ -24,6 +25,7 @@ mod selftest;
 mod snapshot_firewall;
 mod sys_console;
 mod syscalls;
+mod telemetry_hud;
 mod touch_bridge;
 mod ui_widgets;
 mod vfs_bridge;
@@ -44,6 +46,7 @@ use input::{InputController, UserAction};
 use loader::BinaryLoader;
 use memory::MemoryManager;
 use pkg_fetcher::LibraryFetcher;
+use plugin_bus::PluginExtensionBus;
 use power_thermal::PowerThermalController;
 use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
@@ -51,6 +54,7 @@ use selftest::KernelSelfTest;
 use snapshot_firewall::SecuritySnapshotEngine;
 use sys_console::SystemConsole;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
+use telemetry_hud::TelemetryHud;
 use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
 use vfs_bridge::UnifiedVfsBridge;
@@ -96,6 +100,8 @@ fn main() -> Status {
     let vfs = UnifiedVfsBridge::new();
     let mut watchdog = AutonomousWatchdog::new();
     let mut migration = ProfileMigrationBridge::new();
+    let mut plugins = PluginExtensionBus::new();
+    let mut hud = TelemetryHud::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -133,7 +139,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 {
-        "HUMSYS V5.0 AUTOPILOT - [F12->W] MAX  [F12->U] SYNC PROFILE"
+        "HUMSYS V6.0 EXCLUSIVE - [F12->E] PLUGINS  [F12->T] TELEMETRY"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -184,7 +190,15 @@ fn main() -> Status {
             } else {
                 console.current_input()
             };
-            let _ = Compositor::render_desktop(&wins, display_line, (touch.cursor_x as usize, touch.cursor_y as usize), skin);
+            let _ = Compositor::render_desktop(
+                &wins,
+                display_line,
+                (touch.cursor_x as usize, touch.cursor_y as usize),
+                skin,
+                &hud,
+                power.package_temp_celsius,
+                power.allowed_gpu_cap_percent,
+            );
             redraw = false;
         }
 
@@ -192,7 +206,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [W]LAYOUT [U]SYNC [V]VFS [D]LIBS [L]DOCK [I]DRV"
+                    "HOST [F12]: [E]PLUGINS [T]HUD [W]LAYOUT [U]SYNC [V]VFS"
                 } else {
                     "CONSOLE MODE: TYPE HELP / STATUS / INFO / SAVE"
                 };
@@ -210,6 +224,14 @@ fn main() -> Status {
                     1 => vswitch.route_packet(lin_p),
                     _ => vswitch.route_packet(and_p),
                 };
+                redraw = true;
+            }
+            UserAction::CycleKernelPlugin => {
+                status = plugins.cycle_plugin();
+                redraw = true;
+            }
+            UserAction::ToggleTelemetryHud => {
+                status = hud.toggle();
                 redraw = true;
             }
             UserAction::ToggleWindowLayout => {
