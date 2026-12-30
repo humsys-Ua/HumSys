@@ -230,7 +230,7 @@ fn main() -> Status {
 
         let (wins, and_rect) = wm.compute_windows(active, scaler.width, scaler.height, win_p, lin_p, and_p);
 
-        if let Some(ev) = touch.poll_touch(scaler.width, scaler.height) {
+                if let Some(ev) = touch.poll_touch(scaler.width as i32, scaler.height as i32) {
             redraw = true;
             match ev {
                 AndroidTouchEvent::TouchDown { x, y } => {
