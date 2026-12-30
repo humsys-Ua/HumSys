@@ -15,8 +15,9 @@ pub enum UserAction {
     InstallDrivers,
     FetchLibraries,
     CycleDockApp,
-    ToggleWindowLayout, // F12 -> W (Розгорнути / Згорнути вікна)
-    InspectVfsPath,     // F12 -> V (Перевірити єдину файлову систему VFS)
+    ToggleWindowLayout,
+    InspectVfsPath,
+    SyncPortableProfile, // F12 -> U (Запакувати переносимий профіль середовища)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -73,6 +74,7 @@ impl InputController {
                             0x006C | 0x004C => UserAction::CycleDockApp,
                             0x0077 | 0x0057 => UserAction::ToggleWindowLayout,
                             0x0076 | 0x0056 => UserAction::InspectVfsPath,
+                            0x0075 | 0x0055 => UserAction::SyncPortableProfile,
                             _ => UserAction::None,
                         };
                     }
