@@ -1,0 +1,54 @@
+#![allow(dead_code)]
+
+use uefi::boot;
+use uefi::proto::console::text::{Input, Key, ScanCode};
+
+/// Дії користувача, які розпізнає мікроядро HumSys
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAction {
+    SwitchWindow,   // Перемкнути фокус між Примарами (Tab або Стрілки)
+    LaunchSelected, // Запустити активну програму (Enter)
+    ExitSystem,     // Вихід із системи (Esc)
+    None,           // Клавіш не натиснуто
+}
+
+/// Контролер введення для роботи з клавіатурою через UEFI
+pub struct InputController;
+
+impl InputController {
+    /// Перевіряє буфер клавіатури без блокування ядра
+    pub fn poll_key() -> UserAction {
+        let Ok(handle) = boot::get_handle_for_protocol::<Input>() else {
+            return UserAction::None;
+        };
+
+        let Ok(mut input) = boot::open_protocol_exclusive::<Input>(handle) else {
+            return UserAction::None;
+        };
+
+        if let Ok(Some(key)) = input.read_key() {
+            return match key {
+                // Клавіша Esc
+                Key::Special(ScanCode::ESCAPE) => UserAction::ExitSystem,
+                // Стрілки вліво або вправо
+                Key::Special(ScanCode::LEFT) | Key::Special(ScanCode::RIGHT) => {
+                    UserAction::SwitchWindow
+                }
+                // Клавіша Tab (код '\t') або Enter (код '\r')
+                Key::Printable(c) => {
+                    let ch = u16::from(c);
+                    if ch == 0x0009 {
+                        UserAction::SwitchWindow
+                    } else if ch == 0x000D {
+                        UserAction::LaunchSelected
+                    } else {
+                        UserAction::None
+                    }
+                }
+                _ => UserAction::None,
+            };
+        }
+
+        UserAction::None
+    }
+}
