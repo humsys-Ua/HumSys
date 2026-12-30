@@ -2,6 +2,7 @@
 #![no_main]
 
 mod drivers;
+mod fs;
 mod graphics;
 mod input;
 mod ipc;
@@ -9,12 +10,13 @@ mod memory;
 mod scanner;
 
 use drivers::{DeviceCategory, DriverPhantomRegistry};
+use fs::StorageScanner;
 use graphics::{Compositor, PhantomWindow};
 use input::{InputController, UserAction};
 use ipc::{HardwareCommand, IpcMessage, RouteMode, RustOrchestrator};
 use log::info;
 use memory::MemoryManager;
-use scanner::MagicScanner;
+use scanner::{MagicScanner, PhantomTarget};
 use uefi::prelude::*;
 use uefi::proto::console::gop::BltPixel;
 
@@ -24,16 +26,32 @@ fn main() -> Status {
     uefi::helpers::init().expect("Помилка ініціалізації UEFI сервісів");
 
     info!("==================================================");
-    info!("   HumSys Microkernel v0.5.0-alpha запущено!      ");
-    info!("   Керування: [TAB / Стрілки] Вікно | [ESC] Вихід ");
+    info!("   HumSys Microkernel v0.5.0 запущено!            ");
+    info!("   Файлова система UEFI + Клавіатура активні      ");
     info!("==================================================");
 
-    // 2. Ініціалізація пам'яті та реєстру примар драйверів
+    // 2. Перевіряємо реальні файли на завантажувальному диску (флешці/SSD)
+    let disk_win = StorageScanner::probe_file_on_disk(cstr16!("game.exe"));
+    let disk_lin = StorageScanner::probe_file_on_disk(cstr16!("app.elf"));
+
+    // Якщо файли знайдено на диску — беремо їхні реальні сигнатури, інакше — вбудовані профілі
+    let win_phantom = if disk_win != PhantomTarget::Unknown {
+        info!("[Storage] На диску знайдено реальний Windows файл: game.exe");
+        disk_win
+    } else {
+        MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00])
+    };
+
+    let lin_phantom = if disk_lin != PhantomTarget::Unknown {
+        info!("[Storage] На диску знайдено реальний Linux файл: app.elf");
+        disk_lin
+    } else {
+        MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46])
+    };
+
+    // 3. Ініціалізація ізольованої пам'яті та реєстру примар драйверів
     let mut mem_manager = MemoryManager::new(0x0100_0000);
     let mut driver_registry = DriverPhantomRegistry::new();
-
-    let win_phantom = MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00]);
-    let lin_phantom = MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46]);
 
     let win_mem = mem_manager
         .allocate_sandbox(win_phantom, 512, true)
@@ -42,7 +60,7 @@ fn main() -> Status {
         .allocate_sandbox(lin_phantom, 128, false)
         .expect("Помилка виділення пам'яті для Linux");
 
-    // 3. Монтування драйверів
+    // 4. Монтування драйверів у герметичні Примари
     let _ = driver_registry.mount_driver(
         "nvlddmkm.sys (Windows GPU)",
         win_phantom,
@@ -56,7 +74,7 @@ fn main() -> Status {
         lin_mem.id,
     );
 
-    // 4. Активація Швидкісного тунелю через Rust IPC
+    // 5. Активація Швидкісного тунелю через Rust IPC
     let game_msg = IpcMessage {
         source_phantom: win_phantom,
         route: RouteMode::TurboTunnel { gpu_quota_percent: 80 },
@@ -68,22 +86,22 @@ fn main() -> Status {
     };
     let _ = RustOrchestrator::dispatch(game_msg);
 
-    // 5. Головний інтерактивний цикл ядра (Event Loop)
-    let mut active_window: usize = 0; // 0 = Windows, 1 = Linux
+    // 6. Головний інтерактивний цикл ядра (Event Loop)
+    let mut active_window: usize = 0;
     let mut needs_redraw = true;
 
     loop {
         if needs_redraw {
             let win_border = if active_window == 0 {
-                BltPixel::new(249, 115, 22) // Активне вікно підсвічується помаранчевим
+                BltPixel::new(249, 115, 22)
             } else {
-                BltPixel::new(59, 130, 246)  // Неактивне Windows (синє)
+                BltPixel::new(59, 130, 246)
             };
 
             let lin_border = if active_window == 1 {
-                BltPixel::new(249, 115, 22) // Активне вікно підсвічується помаранчевим
+                BltPixel::new(249, 115, 22)
             } else {
-                BltPixel::new(168, 85, 247)  // Неактивне Linux (фіолетове)
+                BltPixel::new(168, 85, 247)
             };
 
             let desktop_windows = [
@@ -109,7 +127,6 @@ fn main() -> Status {
             needs_redraw = false;
         }
 
-        // Опитуємо клавіатуру кожні 20 мілісекунд (щоб не навантажувати процесор на 100%)
         match InputController::poll_key() {
             UserAction::SwitchWindow => {
                 active_window = if active_window == 0 { 1 } else { 0 };
