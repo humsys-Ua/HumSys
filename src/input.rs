@@ -11,6 +11,7 @@ pub enum UserAction {
     ToggleMute,
     CyclePowerMode,
     SaveSnapshot,
+    InstallDrivers,
     ExitSystem,
     None,
 }
@@ -40,6 +41,7 @@ impl InputController {
                         0x006D | 0x004D => UserAction::ToggleMute,
                         0x0070 | 0x0050 => UserAction::CyclePowerMode,
                         0x0073 | 0x0053 => UserAction::SaveSnapshot,
+                        0x0069 | 0x0049 => UserAction::InstallDrivers,
                         _ => UserAction::None,
                     }
                 }
