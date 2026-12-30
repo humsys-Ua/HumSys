@@ -287,11 +287,12 @@ fn main() -> Status {
                 &hud,
                 power.package_temp_celsius,
                 power.allowed_gpu_cap_percent,
+                eye_care.desktop_backdrop(),
             ) {
                 scaler.sync_resolution(rw, rh);
+                }
+                redraw = false;
             }
-            redraw = false;
-        }
 
         match input_ctrl.poll_key() {
             UserAction::ToggleSystemOverlay => {
