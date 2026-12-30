@@ -24,7 +24,9 @@ mod sys_console;
 mod syscalls;
 mod touch_bridge;
 mod ui_widgets;
+mod vfs_bridge;
 mod vm_executor;
+mod window_manager;
 
 use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
@@ -32,7 +34,7 @@ use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use chameleon::ChameleonEngine;
 use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
-use graphics::{Compositor, PhantomWindow};
+use graphics::Compositor;
 use hw_provisioner::HardwareProvisioner;
 use input::{InputController, UserAction};
 use loader::BinaryLoader;
@@ -47,8 +49,9 @@ use sys_console::SystemConsole;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
-use uefi::proto::console::gop::BltPixel;
+use vfs_bridge::UnifiedVfsBridge;
 use vm_executor::SandboxExecutor;
+use window_manager::DynamicWindowManager;
 
 #[entry]
 fn main() -> Status {
@@ -85,6 +88,8 @@ fn main() -> Status {
     let _ = fetcher.fetch_for_phantom(and_p);
 
     let mut dock = UnifiedAppDock::new();
+    let mut wm = DynamicWindowManager::new();
+    let vfs = UnifiedVfsBridge::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -92,7 +97,6 @@ fn main() -> Status {
     let _ = cpu.spawn_task(lin_p, TaskPriority::StandardApp);
     let _ = cpu.spawn_task(and_p, TaskPriority::StandardApp);
 
-    // Ініціалізуємо контексти віртуальних процесорів (VM) для кожної Примари (v3.0)
     let mut win_vm = SandboxExecutor::new_context(win_p, win_m.base_addr + 0x1000);
     let mut lin_vm = SandboxExecutor::new_context(lin_p, lin_m.base_addr + 0x1000);
     let mut and_vm = SandboxExecutor::new_context(and_p, and_m.base_addr + 0x1000);
@@ -123,14 +127,13 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 {
-        "HUMSYS V3.0 VISUAL+VM READY - [ENTER] RUN VM  [F12] CMD"
+        "HUMSYS V4.0 WM+VFS - [F12->W] MAXIMIZE  [F12->V] VFS PATH"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
-    let and_rect = (520usize, 55usize, 240usize, 260usize);
-
     loop {
         let _ = cpu.schedule_tick();
+        let (wins, and_rect) = wm.compute_windows(active, win_p, lin_p, and_p);
 
         if let Some(ev) = touch.poll_touch(800, 600) {
             redraw = true;
@@ -165,13 +168,6 @@ fn main() -> Status {
                 _ => and_p,
             };
             let skin = ChameleonEngine::adapt_to_target(active_target);
-            let org = BltPixel::new(249, 115, 22);
-
-            let wins = [
-                PhantomWindow { owner: win_p, title: "WINDOWS PE", x: 20, y: 55, width: 240, height: 260, border_color: if active == 0 { org } else { BltPixel::new(59, 130, 246) }, gpu_load_percent: 70 },
-                PhantomWindow { owner: lin_p, title: "LINUX ELF", x: 270, y: 55, width: 240, height: 260, border_color: if active == 1 { org } else { BltPixel::new(168, 85, 247) }, gpu_load_percent: 15 },
-                PhantomWindow { owner: and_p, title: "ANDROID DEX", x: and_rect.0, y: and_rect.1, width: and_rect.2, height: and_rect.3, border_color: if active == 2 { org } else { BltPixel::new(34, 197, 94) }, gpu_load_percent: 15 },
-            ];
             let display_line = if console.current_input().is_empty() {
                 status
             } else {
@@ -185,7 +181,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [D]LIBS [L]DOCK [I]DRV [S]SNAP [P]PWR [M]MUTE [C]SYNC"
+                    "HOST [F12]: [W]LAYOUT [V]VFS [D]LIBS [L]DOCK [I]DRV [S]SNAP"
                 } else {
                     "CONSOLE MODE: TYPE HELP / STATUS / INFO / SAVE"
                 };
@@ -203,6 +199,15 @@ fn main() -> Status {
                     1 => vswitch.route_packet(lin_p),
                     _ => vswitch.route_packet(and_p),
                 };
+                redraw = true;
+            }
+            UserAction::ToggleWindowLayout => {
+                status = wm.toggle_layout();
+                redraw = true;
+            }
+            UserAction::InspectVfsPath => {
+                let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
+                status = vfs.resolve_virtual_path(target);
                 redraw = true;
             }
             UserAction::FetchLibraries => {
