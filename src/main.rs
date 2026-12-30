@@ -41,7 +41,6 @@ use uefi::proto::console::gop::BltPixel;
 fn main() -> Status {
     uefi::helpers::init().expect("UEFI init failed");
 
-    // 1. Сканування реального заліза та формування списку необхідних драйверів
     let mut provisioner = HardwareProvisioner::scan_hardware();
 
     let win_p = match StorageScanner::probe_file_on_disk(cstr16!("game.exe")) {
@@ -65,8 +64,7 @@ fn main() -> Status {
     let lin_m = mem.allocate_sandbox(lin_p, 128, false).unwrap();
     let and_m = mem.allocate_sandbox(and_p, 256, false).unwrap();
 
-    // Автоматичне встановлення виявленого списку драйверів у кожну Примару при старті
-    let init_drv_msg = provisioner.install_all_drivers(&mut drv, win_m.id, lin_m.id, and_m.id);
+    let _ = provisioner.install_all_drivers(&mut drv, win_m.id, lin_m.id, and_m.id);
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -92,9 +90,11 @@ fn main() -> Status {
 
     let mut clipboard = CrossOsClipboard::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
+    let mut input_ctrl = InputController::new();
+
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = init_drv_msg;
+    let mut status = "TYPING SAFE MODE - [F12] HOST CMD  [ARROWS] WIN  [LMB] TOUCH";
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -137,7 +137,19 @@ fn main() -> Status {
             redraw = false;
         }
 
-        match InputController::poll_key() {
+        match input_ctrl.poll_key() {
+            UserAction::ToggleSystemOverlay => {
+                status = if input_ctrl.system_command_mode {
+                    "HOST KEY [F12] ACTIVE: PRESS [S] [I] [P] [M] OR [C]"
+                } else {
+                    "RETURNED TO SAFE APP TYPING MODE"
+                };
+                redraw = true;
+            }
+            UserAction::AppTextChar(_) => {
+                status = "APP TYPING: KEYSTROKE ROUTED TO ACTIVE OS";
+                redraw = true;
+            }
             UserAction::SwitchWindow => {
                 active = (active + 1) % 3;
                 status = match active {
