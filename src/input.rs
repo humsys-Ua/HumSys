@@ -35,8 +35,9 @@ pub enum UserAction {
     ToggleBatteryLimit,
     ToggleEyeComfort,
     ToggleNeuralNpu,
-    ToggleFocusShield, // F12 -> 3 (Щит концентрації / Do Not Disturb)
-    VerifyOtaSlot,     // F12 -> 4 (Перевірка слотів оновлення ядра A/B)
+    ToggleFocusShield,
+    VerifyOtaSlot,
+    EngageSovereignHarmony, // F12 -> 0 (Режим повної гармонії v20.0)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -113,6 +114,7 @@ impl InputController {
                             0x0032 => UserAction::ToggleNeuralNpu,
                             0x0033 => UserAction::ToggleFocusShield,
                             0x0034 => UserAction::VerifyOtaSlot,
+                            0x0030 => UserAction::EngageSovereignHarmony,
                             _ => UserAction::None,
                         };
                     }
