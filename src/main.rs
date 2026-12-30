@@ -25,6 +25,7 @@ mod power_thermal;
 mod rtc_clock;
 mod scanner;
 mod scheduler;
+mod screen_capture;
 mod selftest;
 mod snapshot_firewall;
 mod sys_console;
@@ -35,6 +36,7 @@ mod ui_widgets;
 mod vfs_bridge;
 mod vm_executor;
 mod window_manager;
+mod workspaces;
 
 use ai_predictor::AiWorkloadPredictor;
 use ai_watchdog::AutonomousWatchdog;
@@ -57,6 +59,7 @@ use plugin_bus::PluginExtensionBus;
 use power_thermal::PowerThermalController;
 use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
+use screen_capture::FramebufferCapture;
 use selftest::KernelSelfTest;
 use snapshot_firewall::SecuritySnapshotEngine;
 use sys_console::SystemConsole;
@@ -67,6 +70,7 @@ use uefi::prelude::*;
 use vfs_bridge::UnifiedVfsBridge;
 use vm_executor::SandboxExecutor;
 use window_manager::{DynamicWindowManager, LayoutMode};
+use workspaces::SmartWorkspaceManager;
 
 #[entry]
 fn main() -> Status {
@@ -112,6 +116,8 @@ fn main() -> Status {
     let mut crypto_vault = CryptoMemoryVault::new();
     let mut gamepad = UniversalGamepadBridge::new();
     let mut ai_boost = AiWorkloadPredictor::new();
+    let mut capture = FramebufferCapture::new();
+    let mut workspaces = SmartWorkspaceManager::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -149,7 +155,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 {
-        "HUMSYS V8.0 GAMEPAD+AI - [F12->G] PAD  [F12->A] AI BOOST"
+        "HUMSYS V9.0 SCENES+CAPTURE - [F12->B] SCENE  [F12->R] SHOT"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -216,7 +222,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [G]GAMEPAD [A]AI [K]VAULT [E]PLUGINS [T]HUD"
+                    "HOST [F12]: [B]SCENE [R]CAPTURE [G]PAD [A]AI [K]VAULT [T]HUD"
                 } else {
                     "CONSOLE MODE: TYPE HELP / STATUS / INFO / SAVE"
                 };
@@ -234,6 +240,14 @@ fn main() -> Status {
                     1 => vswitch.route_packet(lin_p),
                     _ => vswitch.route_packet(and_p),
                 };
+                redraw = true;
+            }
+            UserAction::CaptureScreenshot => {
+                status = capture.capture_frame();
+                redraw = true;
+            }
+            UserAction::CycleWorkspace => {
+                status = workspaces.cycle_scene();
                 redraw = true;
             }
             UserAction::SyncGamepadBridge => {
