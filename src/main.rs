@@ -4,6 +4,7 @@
 mod app_dock;
 mod audio_mixer;
 mod bridge_services;
+mod chameleon;
 mod drivers;
 mod font;
 mod fs;
@@ -17,6 +18,7 @@ mod pkg_fetcher;
 mod power_thermal;
 mod scanner;
 mod scheduler;
+mod selftest;
 mod snapshot_firewall;
 mod sys_console;
 mod syscalls;
@@ -25,6 +27,7 @@ mod touch_bridge;
 use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
+use chameleon::ChameleonEngine;
 use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
 use graphics::{Compositor, PhantomWindow};
@@ -36,6 +39,7 @@ use pkg_fetcher::LibraryFetcher;
 use power_thermal::PowerThermalController;
 use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
+use selftest::KernelSelfTest;
 use snapshot_firewall::SecuritySnapshotEngine;
 use sys_console::SystemConsole;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
@@ -101,6 +105,9 @@ fn main() -> Status {
     let mut vault = SecuritySnapshotEngine::new();
     let _ = vault.inspect_policy(win_p, true);
 
+    // Передстартова самодіагностика ядра (POST)
+    let post = KernelSelfTest::run_boot_post(&mem, &vault, win_m.id, lin_m.base_addr);
+
     let mut console = SystemConsole::new();
     let mut clipboard = CrossOsClipboard::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
@@ -108,7 +115,11 @@ fn main() -> Status {
 
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "V1.8 TURNKEY OS - TYPE 'HELP' + ENTER OR PRESS [F12]";
+    let mut status = if post.total_passed == 2 {
+        "CHAMELEON POST OK [2/2] - TYPE 'HELP' OR PRESS [F12]"
+    } else {
+        "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
+    };
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -141,7 +152,14 @@ fn main() -> Status {
         }
 
         if redraw {
+            let active_target = match active {
+                0 => win_p,
+                1 => lin_p,
+                _ => and_p,
+            };
+            let skin = ChameleonEngine::adapt_to_target(active_target);
             let org = BltPixel::new(249, 115, 22);
+
             let wins = [
                 PhantomWindow { owner: win_p, title: "WINDOWS PE", x: 20, y: 55, width: 240, height: 260, border_color: if active == 0 { org } else { BltPixel::new(59, 130, 246) } },
                 PhantomWindow { owner: lin_p, title: "LINUX ELF", x: 270, y: 55, width: 240, height: 260, border_color: if active == 1 { org } else { BltPixel::new(168, 85, 247) } },
@@ -152,7 +170,7 @@ fn main() -> Status {
             } else {
                 console.current_input()
             };
-            let _ = Compositor::render_desktop(&wins, display_line, (touch.cursor_x as usize, touch.cursor_y as usize));
+            let _ = Compositor::render_desktop(&wins, display_line, (touch.cursor_x as usize, touch.cursor_y as usize), skin);
             redraw = false;
         }
 
