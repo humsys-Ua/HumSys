@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use uefi::boot;
-use uefi::proto::console::pointer::SimplePointer;
+use uefi::proto::console::pointer::Pointer;
 
 /// Типи сенсорних подій, які розуміє Android Phantom (Linux Input / Android MotionEvent)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,10 +28,10 @@ impl MouseToTouchBridge {
         }
     }
 
-    /// Опитує мишу через UEFI SimplePointer і формує подію дотику
+    /// Опитує мишу через UEFI Pointer і формує подію дотику
     pub fn poll_touch(&mut self, max_w: i32, max_h: i32) -> Option<AndroidTouchEvent> {
-        let handle = boot::get_handle_for_protocol::<SimplePointer>().ok()?;
-        let mut pointer = boot::open_protocol_exclusive::<SimplePointer>(handle).ok()?;
+        let handle = boot::get_handle_for_protocol::<Pointer>().ok()?;
+        let mut pointer = boot::open_protocol_exclusive::<Pointer>(handle).ok()?;
 
         let state = pointer.read_state().ok()??;
 
