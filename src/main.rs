@@ -14,6 +14,7 @@ mod memory;
 mod power_thermal;
 mod scanner;
 mod scheduler;
+mod snapshot_firewall;
 mod syscalls;
 mod touch_bridge;
 
@@ -28,6 +29,7 @@ use memory::MemoryManager;
 use power_thermal::PowerThermalController;
 use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
+use snapshot_firewall::SecuritySnapshotEngine;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
@@ -81,11 +83,14 @@ fn main() -> Status {
     let mut power = PowerThermalController::new();
     let _ = power.update_thermal(58);
 
+    let mut vault = SecuritySnapshotEngine::new();
+    let _ = vault.inspect_policy(win_p, true);
+
     let mut clipboard = CrossOsClipboard::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "V1.3 FULL CORE - [TAB] WIN [P] POWER [M] MUTE [C] SYNC";
+    let mut status = "V1.4 COMPLETE - [TAB] WIN [S] SNAP [P] PWR [M] MUTE [C] SYNC";
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -154,6 +159,15 @@ fn main() -> Status {
             }
             UserAction::CyclePowerMode => {
                 status = power.cycle_profile();
+                redraw = true;
+            }
+            UserAction::SaveSnapshot => {
+                let (target, addr) = match active {
+                    0 => (win_p, win_m.base_addr),
+                    1 => (lin_p, lin_m.base_addr),
+                    _ => (and_p, and_m.base_addr),
+                };
+                status = vault.save_snapshot(active, target, addr, power.allowed_gpu_cap_percent);
                 redraw = true;
             }
             UserAction::LaunchSelected => {
