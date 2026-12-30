@@ -3,24 +3,24 @@
 use uefi::boot;
 use uefi::proto::console::text::{Input, Key, ScanCode};
 
-/// Дії користувача з розділенням на звичайний набір тексту та системні команди ядра
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserAction {
-    SwitchWindow,          // Перемкнути вікно (F1 або Стрілки Вліво/Вправо)
-    ToggleSystemOverlay,   // Увімкнути/вимкнути системний режим команд (F12 — Host Key)
-    LaunchSelected,        // Enter
-    CrossCopyPaste,        // Тільки в системному режимі: C
-    ToggleMute,            // Тільки в системному режимі: M
-    CyclePowerMode,        // Тільки в системному режимі: P
-    SaveSnapshot,          // Тільки в системному режимі: S
-    InstallDrivers,        // Тільки в системному режимі: I
-    AppTextChar(char),     // Звичайна літера для друку всередині програми (не чіпає ядро!)
-    ExitSystem,            // Esc
+    SwitchWindow,
+    ToggleSystemOverlay,
+    LaunchSelected,
+    CrossCopyPaste,
+    ToggleMute,
+    CyclePowerMode,
+    SaveSnapshot,
+    InstallDrivers,
+    FetchLibraries, // F12 -> D (Завантажити бібліотеки для активної ОС)
+    CycleDockApp,   // F12 -> L (Перемкнути програму в лаунчері)
+    AppTextChar(char),
+    ExitSystem,
     None,
 }
 
 pub struct InputController {
-    /// Чи активовано зараз системний пульт ядра (через F12)
     pub system_command_mode: bool,
 }
 
@@ -45,12 +45,10 @@ impl InputController {
                     self.system_command_mode = false;
                     UserAction::ExitSystem
                 }
-                // F12 — системний ключ ядра (Host Key)
                 Key::Special(ScanCode::FUNCTION_12) => {
                     self.system_command_mode = !self.system_command_mode;
                     UserAction::ToggleSystemOverlay
                 }
-                // F1 або стрілки Вліво/Вправо — швидке перемикання вікон
                 Key::Special(ScanCode::FUNCTION_1)
                 | Key::Special(ScanCode::LEFT)
                 | Key::Special(ScanCode::RIGHT) => UserAction::SwitchWindow,
@@ -61,7 +59,6 @@ impl InputController {
                         return UserAction::LaunchSelected;
                     }
 
-                    // Якщо увімкнено системний режим (після F12) — виконуємо команду ядра і повертаємось у режим друку
                     if self.system_command_mode {
                         self.system_command_mode = false;
                         return match ch_code {
@@ -70,11 +67,12 @@ impl InputController {
                             0x0070 | 0x0050 => UserAction::CyclePowerMode,
                             0x0073 | 0x0053 => UserAction::SaveSnapshot,
                             0x0069 | 0x0049 => UserAction::InstallDrivers,
+                            0x0064 | 0x0044 => UserAction::FetchLibraries,
+                            0x006C | 0x004C => UserAction::CycleDockApp,
                             _ => UserAction::None,
                         };
                     }
 
-                    // Інакше — це звичайний набір тексту для активної програми!
                     if let Some(real_char) = char::from_u32(ch_code as u32) {
                         return UserAction::AppTextChar(real_char);
                     }
