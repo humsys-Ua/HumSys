@@ -15,6 +15,7 @@ mod crypto_vault;
 mod display_scaler;
 mod drivers;
 mod eye_comfort;
+mod focus_shield;
 mod font;
 mod fs;
 mod gamepad_bridge;
@@ -31,6 +32,7 @@ mod memory;
 mod multi_display;
 mod neural_accelerator;
 mod neural_command;
+mod ota_updater;
 mod pkg_fetcher;
 mod plugin_bus;
 mod power_thermal;
@@ -69,6 +71,7 @@ use crypto_vault::CryptoMemoryVault;
 use display_scaler::AdaptiveDisplayScaler;
 use drivers::DriverPhantomRegistry;
 use eye_comfort::EyeComfortEngine;
+use focus_shield::DeepFocusShield;
 use fs::StorageScanner;
 use gamepad_bridge::UniversalGamepadBridge;
 use gesture_pad::GestureNavigationEngine;
@@ -83,6 +86,7 @@ use memory::MemoryManager;
 use multi_display::MultiDisplayController;
 use neural_accelerator::LocalNeuralEngine;
 use neural_command::HumanIntent;
+use ota_updater::AtomicOtaUpdater;
 use pkg_fetcher::LibraryFetcher;
 use plugin_bus::PluginExtensionBus;
 use power_thermal::PowerThermalController;
@@ -168,6 +172,8 @@ fn main() -> Status {
     let mut battery = SmartBatteryGuard::new();
     let mut eye_care = EyeComfortEngine::new();
     let mut npu = LocalNeuralEngine::new();
+    let mut focus_shield = DeepFocusShield::new();
+    let mut ota = AtomicOtaUpdater::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -202,14 +208,14 @@ fn main() -> Status {
 
     let mut console = SystemConsole::new();
     let mut clipboard = CrossOsClipboard::new();
-    let mut scaler = AdaptiveDisplayScaler::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
+    let mut scaler = AdaptiveDisplayScaler::new();
     let mut input_ctrl = InputController::new();
 
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 && blackbox.fault_events_intercepted == 0 {
-        "HUMSYS V17.0 NPU+EYECARE - [F12->1] EYE  [F12->2] NPU CORE"
+        "HUMSYS V19.0 FOCUS+OTA - [F12->3] SHIELD  [F12->4] OTA A/B"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -230,7 +236,7 @@ fn main() -> Status {
 
         let (wins, and_rect) = wm.compute_windows(active, scaler.width, scaler.height, win_p, lin_p, and_p);
 
-                if let Some(ev) = touch.poll_touch(scaler.width as i32, scaler.height as i32) {
+        if let Some(ev) = touch.poll_touch(scaler.width as i32, scaler.height as i32) {
             redraw = true;
             match ev {
                 AndroidTouchEvent::TouchDown { x, y } => {
@@ -286,7 +292,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [1]EYE [2]NPU [Y]WIFI [Q]BAT [Z]SLEEP [X]USB"
+                    "HOST [F12]: [3]SHIELD [4]OTA [1]EYE [2]NPU [Y]WIFI [Q]BAT"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -302,6 +308,14 @@ fn main() -> Status {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 AcousticThemePlayer::play_os_feedback(&beeper, target);
                 status = vswitch.route_packet(target);
+                redraw = true;
+            }
+            UserAction::ToggleFocusShield => {
+                status = focus_shield.toggle_shield();
+                redraw = true;
+            }
+            UserAction::VerifyOtaSlot => {
+                status = ota.verify_and_stage_slot();
                 redraw = true;
             }
             UserAction::ToggleEyeComfort => {
