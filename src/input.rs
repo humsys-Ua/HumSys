@@ -13,8 +13,10 @@ pub enum UserAction {
     CyclePowerMode,
     SaveSnapshot,
     InstallDrivers,
-    FetchLibraries, // F12 -> D (Завантажити бібліотеки для активної ОС)
-    CycleDockApp,   // F12 -> L (Перемкнути програму в лаунчері)
+    FetchLibraries,
+    CycleDockApp,
+    ToggleWindowLayout, // F12 -> W (Розгорнути / Згорнути вікна)
+    InspectVfsPath,     // F12 -> V (Перевірити єдину файлову систему VFS)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -69,6 +71,8 @@ impl InputController {
                             0x0069 | 0x0049 => UserAction::InstallDrivers,
                             0x0064 | 0x0044 => UserAction::FetchLibraries,
                             0x006C | 0x004C => UserAction::CycleDockApp,
+                            0x0077 | 0x0057 => UserAction::ToggleWindowLayout,
+                            0x0076 | 0x0056 => UserAction::InspectVfsPath,
                             _ => UserAction::None,
                         };
                     }
