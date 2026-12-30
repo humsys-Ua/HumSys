@@ -11,6 +11,7 @@ mod input;
 mod ipc;
 mod loader;
 mod memory;
+mod power_thermal;
 mod scanner;
 mod scheduler;
 mod syscalls;
@@ -24,6 +25,7 @@ use graphics::{Compositor, PhantomWindow};
 use input::{InputController, UserAction};
 use loader::BinaryLoader;
 use memory::MemoryManager;
+use power_thermal::PowerThermalController;
 use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
@@ -71,17 +73,19 @@ fn main() -> Status {
     let _ = vswitch.attach_phantom(lin_p, NetTrafficClass::BulkDownload);
     let _ = vswitch.attach_phantom(and_p, NetTrafficClass::InteractiveWeb);
 
-    // Ініціалізація апаратного аудіомікшера (v1.2)
     let mut mixer = RustAudioMixer::new();
     let _ = mixer.register_stream(win_p, 85, 48000);
     let _ = mixer.register_stream(lin_p, 60, 44100);
     let _ = mixer.register_stream(and_p, 90, 48000);
 
+    let mut power = PowerThermalController::new();
+    let _ = power.update_thermal(58);
+
     let mut clipboard = CrossOsClipboard::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "V1.2 AUDIO+NET - [TAB] WIN [C] SYNC [M] MUTE [LMB] TOUCH";
+    let mut status = "V1.3 FULL CORE - [TAB] WIN [P] POWER [M] MUTE [C] SYNC";
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -146,6 +150,10 @@ fn main() -> Status {
             UserAction::ToggleMute => {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 status = mixer.toggle_mute(target);
+                redraw = true;
+            }
+            UserAction::CyclePowerMode => {
+                status = power.cycle_profile();
                 redraw = true;
             }
             UserAction::LaunchSelected => {
