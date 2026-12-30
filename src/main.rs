@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod audio_mixer;
 mod bridge_services;
 mod drivers;
 mod font;
@@ -15,6 +16,7 @@ mod scheduler;
 mod syscalls;
 mod touch_bridge;
 
+use audio_mixer::RustAudioMixer;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use drivers::{DeviceCategory, DriverPhantomRegistry};
 use fs::StorageScanner;
@@ -64,17 +66,22 @@ fn main() -> Status {
     let _ = cpu.spawn_task(lin_p, TaskPriority::StandardApp);
     let _ = cpu.spawn_task(and_p, TaskPriority::StandardApp);
 
-    // Ініціалізація віртуального мережевого комутатора та спільного буфера обміну (v1.1)
     let mut vswitch = VirtualNetSwitch::new();
     let _ = vswitch.attach_phantom(win_p, NetTrafficClass::LowLatencyGaming);
     let _ = vswitch.attach_phantom(lin_p, NetTrafficClass::BulkDownload);
     let _ = vswitch.attach_phantom(and_p, NetTrafficClass::InteractiveWeb);
 
+    // Ініціалізація апаратного аудіомікшера (v1.2)
+    let mut mixer = RustAudioMixer::new();
+    let _ = mixer.register_stream(win_p, 85, 48000);
+    let _ = mixer.register_stream(lin_p, 60, 44100);
+    let _ = mixer.register_stream(and_p, 90, 48000);
+
     let mut clipboard = CrossOsClipboard::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "V1.1 NET+CLIPBOARD - [TAB] WIN [C] SYNC [LMB] TOUCH";
+    let mut status = "V1.2 AUDIO+NET - [TAB] WIN [C] SYNC [M] MUTE [LMB] TOUCH";
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -87,7 +94,7 @@ fn main() -> Status {
                     if let Some((lx, ly)) = MouseToTouchBridge::map_to_window(x, y, and_rect.0, and_rect.1, and_rect.2, and_rect.3) {
                         active = 2;
                         let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchDown { local_x: lx, local_y: ly });
-                        status = "ANDROID: FINGER DOWN (LMB CLICK)";
+                        status = mixer.trigger_priority_ducking(and_p);
                     }
                 }
                 AndroidTouchEvent::TouchMove { x, y } => {
@@ -134,6 +141,11 @@ fn main() -> Status {
                 if !data.is_empty() {
                     status = "CLIPBOARD: DATA SYNCED ACROSS ALL OS PHANTOMS";
                 }
+                redraw = true;
+            }
+            UserAction::ToggleMute => {
+                let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
+                status = mixer.toggle_mute(target);
                 redraw = true;
             }
             UserAction::LaunchSelected => {
