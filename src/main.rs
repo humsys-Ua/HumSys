@@ -5,6 +5,7 @@ mod ai_predictor;
 mod ai_watchdog;
 mod app_dock;
 mod audio_mixer;
+mod battery_health;
 mod bio_auth;
 mod bridge_services;
 mod chameleon;
@@ -48,12 +49,14 @@ mod usb_hotplug;
 mod vfs_bridge;
 mod vm_executor;
 mod window_manager;
+mod wireless_mesh;
 mod workspaces;
 
 use ai_predictor::AiWorkloadPredictor;
 use ai_watchdog::AutonomousWatchdog;
 use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
+use battery_health::SmartBatteryGuard;
 use bio_auth::HumanBioAuth;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use chameleon::ChameleonEngine;
@@ -94,6 +97,7 @@ use usb_hotplug::UsbHotplugMonitor;
 use vfs_bridge::UnifiedVfsBridge;
 use vm_executor::SandboxExecutor;
 use window_manager::{DynamicWindowManager, LayoutMode};
+use wireless_mesh::WirelessMeshController;
 use workspaces::SmartWorkspaceManager;
 
 #[entry]
@@ -154,6 +158,8 @@ fn main() -> Status {
     let mut gestures = GestureNavigationEngine::new();
     let mut sleep_mgr = SleepHibernationEngine::new();
     let mut blackbox = KernelBlackBox::new();
+    let mut wireless = WirelessMeshController::new();
+    let mut battery = SmartBatteryGuard::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -194,7 +200,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 && blackbox.fault_events_intercepted == 0 {
-        "HUMSYS V15.0 SLEEP+BLACKBOX - [F12->Z] SLEEP  [PLAY/WORK/LOCK]"
+        "HUMSYS V16.0 WIRELESS+BATTERY - [F12->Y] WIFI  [F12->Q] BAT"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -269,7 +275,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [Z]SLEEP [X]USB [J]MACRO [O]DISPLAY [H]BIO [N]NET"
+                    "HOST [F12]: [Y]WIFI [Q]BATTERY [Z]SLEEP [X]USB [J]MACRO"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -285,6 +291,14 @@ fn main() -> Status {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 AcousticThemePlayer::play_os_feedback(&beeper, target);
                 status = vswitch.route_packet(target);
+                redraw = true;
+            }
+            UserAction::ToggleWirelessMesh => {
+                status = wireless.toggle_wireless_bridge();
+                redraw = true;
+            }
+            UserAction::ToggleBatteryLimit => {
+                status = battery.toggle_conservation_mode();
                 redraw = true;
             }
             UserAction::ToggleHybridSleep => {
@@ -424,7 +438,7 @@ fn main() -> Status {
                             let _ = gamepad.sync_with_os(win_p);
                             beeper.emit_chime(1318);
                         }
-                                                HumanIntent::ActivateWorkSpace => {
+                        HumanIntent::ActivateWorkSpace => {
                             wm.mode = LayoutMode::SplitTrio;
                             clipboard.copy_from_phantom(win_p, b"WORK_SYNC");
                         }
