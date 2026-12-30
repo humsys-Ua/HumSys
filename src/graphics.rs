@@ -32,6 +32,7 @@ impl Compositor {
         hud: &TelemetryHud,
         cpu_temp: u8,
         gpu_cap: u8,
+        backdrop_color: BltPixel,
     ) -> Result<(usize, usize), &'static str> {
         let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>()
             .map_err(|_| "Не знайдено графічний адаптер UEFI GOP")?;
@@ -42,9 +43,9 @@ impl Compositor {
         let (screen_w, screen_h) = gop.current_mode_info().resolution();
         let white = BltPixel::new(248, 250, 252);
 
-        // 1. Фон робочого столу
+        // 1. Фон робочого столу (адаптується під денний або нічний режим Eye-Care!)
         let _ = gop.blt(BltOp::VideoFill {
-            color: BltPixel::new(15, 23, 42),
+            color: backdrop_color,
             dest: (0, 0),
             dims: (screen_w, screen_h),
         });
@@ -65,7 +66,7 @@ impl Compositor {
             }
         }
 
-        // 3. Вікна Примар
+        // 3. Вікна Примар із захистом геометрії
         for win in windows {
             if win.x + win.width <= screen_w && win.y + win.height <= screen_h {
                 let _ = gop.blt(BltOp::VideoFill {
@@ -77,7 +78,7 @@ impl Compositor {
                 draw_os_icon(&mut gop, win.owner, win.x + 8, win.y + 6);
                 draw_text(&mut gop, win.title, win.x + 30, win.y + 6, white, 2);
 
-                if win.width > 8 && win.height > 32 {
+                if win.width > 16 && win.height > 36 {
                     let _ = gop.blt(BltOp::VideoFill {
                         color: BltPixel::new(30, 41, 59),
                         dest: (win.x + 4, win.y + 28),
@@ -92,15 +93,18 @@ impl Compositor {
                     };
                     draw_text(&mut gop, info_label, win.x + 10, win.y + 42, white, 1);
 
-                    draw_text(&mut gop, "GPU QUOTA:", win.x + 10, win.y + 64, white, 1);
-                    draw_resource_bar(
-                        &mut gop,
-                        win.x + 10,
-                        win.y + 78,
-                        win.width - 24,
-                        win.gpu_load_percent,
-                        win.border_color,
-                    );
+                    // Малюємо шкалу ресурсів лише якщо висота вікна дозволяє (не вилізе за рамку)
+                    if win.height > 96 && win.width > 30 {
+                        draw_text(&mut gop, "GPU QUOTA:", win.x + 10, win.y + 64, white, 1);
+                        draw_resource_bar(
+                            &mut gop,
+                            win.x + 10,
+                            win.y + 78,
+                            win.width - 24,
+                            win.gpu_load_percent,
+                            win.border_color,
+                        );
+                    }
                 }
             }
         }
