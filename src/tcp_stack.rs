@@ -11,8 +11,8 @@ pub struct RustNetStack {
 impl RustNetStack {
     pub const fn new() -> Self {
         Self {
-            local_ipv4:,
-            gateway_ipv4:,
+            local_ipv4: [192, 168, 1, 100],
+            gateway_ipv4: [192, 168, 1, 1],
             active_sockets: 3,
             ping_ms: 4,
         }
