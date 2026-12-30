@@ -3,6 +3,7 @@
 use crate::chameleon::ChameleonSkin;
 use crate::font::draw_text;
 use crate::scanner::PhantomTarget;
+use crate::ui_widgets::{draw_os_icon, draw_resource_bar};
 use uefi::boot;
 use uefi::proto::console::gop::{BltOp, BltPixel, BltRegion, GraphicsOutput};
 
@@ -15,6 +16,7 @@ pub struct PhantomWindow {
     pub width: usize,
     pub height: usize,
     pub border_color: BltPixel,
+    pub gpu_load_percent: usize,
 }
 
 pub struct Compositor;
@@ -42,7 +44,7 @@ impl Compositor {
             dims: (screen_w, screen_h),
         });
 
-        // 2. Верхня панель «Хамелеон» — змінює колір і заголовок під активну ОС!
+        // 2. Верхня панель «Хамелеон»
         let _ = gop.blt(BltOp::VideoFill {
             color: skin.accent_color,
             dest: (0, 0),
@@ -50,7 +52,7 @@ impl Compositor {
         });
         draw_text(&mut gop, skin.header_banner, 16, 6, white, 2);
 
-        // 3. Вікна Примар
+        // 3. Вікна Примар із логотипами ОС та шкалами завантаження
         for win in windows {
             if win.x + win.width <= screen_w && win.y + win.height <= screen_h {
                 let _ = gop.blt(BltOp::VideoFill {
@@ -59,7 +61,9 @@ impl Compositor {
                     dims: (win.width, win.height),
                 });
 
-                draw_text(&mut gop, win.title, win.x + 10, win.y + 6, white, 2);
+                // Малюємо логотип ОС (16x16) зліва у заголовку вікна
+                draw_os_icon(&mut gop, win.owner, win.x + 8, win.y + 6);
+                draw_text(&mut gop, win.title, win.x + 30, win.y + 6, white, 2);
 
                 if win.width > 8 && win.height > 32 {
                     let _ = gop.blt(BltOp::VideoFill {
@@ -74,7 +78,18 @@ impl Compositor {
                         PhantomTarget::AndroidDEX => "TOUCH BRIDGE: LMB = FINGER",
                         _ => "SANDBOX READY",
                     };
-                    draw_text(&mut gop, info_label, win.x + 10, win.y + 44, white, 1);
+                    draw_text(&mut gop, info_label, win.x + 10, win.y + 42, white, 1);
+
+                    // Візуальна шкала завантаження GPU/RAM всередині вікна
+                    draw_text(&mut gop, "GPU QUOTA:", win.x + 10, win.y + 64, white, 1);
+                    draw_resource_bar(
+                        &mut gop,
+                        win.x + 10,
+                        win.y + 78,
+                        win.width - 24,
+                        win.gpu_load_percent,
+                        win.border_color,
+                    );
                 }
             }
         }
