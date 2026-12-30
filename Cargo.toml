@@ -1,9 +1,9 @@
 [package]
 name = "hum_sys"
-version = "5.0.0"
+version = "10.0.0"
 edition = "2021"
 authors = ["humsys-Ua", "Orion AI Architect"]
-description = "HumSys v5.0 (Human Chameleon System) — autonomous multi-personality UEFI microkernel OS in Rust"
+description = "HumSys v10.0 (Human Chameleon System) — Quantum multi-personality UEFI microkernel OS in Rust"
 
 [dependencies]
 uefi = { version = "0.32.0", features = ["panic_handler", "logger"] }
