@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod ai_predictor;
 mod ai_watchdog;
 mod app_dock;
 mod audio_mixer;
@@ -11,6 +12,7 @@ mod crypto_vault;
 mod drivers;
 mod font;
 mod fs;
+mod gamepad_bridge;
 mod graphics;
 mod hw_provisioner;
 mod input;
@@ -34,6 +36,7 @@ mod vfs_bridge;
 mod vm_executor;
 mod window_manager;
 
+use ai_predictor::AiWorkloadPredictor;
 use ai_watchdog::AutonomousWatchdog;
 use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
@@ -43,6 +46,7 @@ use cloud_sync::ProfileMigrationBridge;
 use crypto_vault::CryptoMemoryVault;
 use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
+use gamepad_bridge::UniversalGamepadBridge;
 use graphics::Compositor;
 use hw_provisioner::HardwareProvisioner;
 use input::{InputController, UserAction};
@@ -62,7 +66,7 @@ use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
 use vfs_bridge::UnifiedVfsBridge;
 use vm_executor::SandboxExecutor;
-use window_manager::DynamicWindowManager;
+use window_manager::{DynamicWindowManager, LayoutMode};
 
 #[entry]
 fn main() -> Status {
@@ -106,6 +110,8 @@ fn main() -> Status {
     let mut plugins = PluginExtensionBus::new();
     let mut hud = TelemetryHud::new();
     let mut crypto_vault = CryptoMemoryVault::new();
+    let mut gamepad = UniversalGamepadBridge::new();
+    let mut ai_boost = AiWorkloadPredictor::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -143,7 +149,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 {
-        "HUMSYS V7.0 RTC+CRYPTO - [F12->K] VAULT SEAL  [F12->T] HUD"
+        "HUMSYS V8.0 GAMEPAD+AI - [F12->G] PAD  [F12->A] AI BOOST"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -210,7 +216,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [K]VAULT [E]PLUGINS [T]HUD [W]LAYOUT [U]SYNC"
+                    "HOST [F12]: [G]GAMEPAD [A]AI [K]VAULT [E]PLUGINS [T]HUD"
                 } else {
                     "CONSOLE MODE: TYPE HELP / STATUS / INFO / SAVE"
                 };
@@ -228,6 +234,17 @@ fn main() -> Status {
                     1 => vswitch.route_packet(lin_p),
                     _ => vswitch.route_packet(and_p),
                 };
+                redraw = true;
+            }
+            UserAction::SyncGamepadBridge => {
+                let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
+                status = gamepad.sync_with_os(target);
+                redraw = true;
+            }
+            UserAction::TriggerAiBoost => {
+                let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
+                let is_max = wm.mode == LayoutMode::FocusTheater;
+                status = ai_boost.predict_next_boost(target, is_max);
                 redraw = true;
             }
             UserAction::ToggleCryptoSeal => {
