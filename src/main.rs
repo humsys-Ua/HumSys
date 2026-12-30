@@ -13,6 +13,7 @@ mod drivers;
 mod font;
 mod fs;
 mod gamepad_bridge;
+mod gpt_storage;
 mod graphics;
 mod hardware_beep;
 mod hw_provisioner;
@@ -32,6 +33,7 @@ mod selftest;
 mod snapshot_firewall;
 mod sys_console;
 mod syscalls;
+mod tcp_stack;
 mod telemetry_hud;
 mod touch_bridge;
 mod ui_widgets;
@@ -51,6 +53,7 @@ use crypto_vault::CryptoMemoryVault;
 use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
 use gamepad_bridge::UniversalGamepadBridge;
+use gpt_storage::GptPartitionScanner;
 use graphics::Compositor;
 use hardware_beep::HardwareAcousticSignaler;
 use hw_provisioner::HardwareProvisioner;
@@ -68,6 +71,7 @@ use selftest::KernelSelfTest;
 use snapshot_firewall::SecuritySnapshotEngine;
 use sys_console::SystemConsole;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
+use tcp_stack::RustNetStack;
 use telemetry_hud::TelemetryHud;
 use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
@@ -82,6 +86,10 @@ fn main() -> Status {
 
     let mut provisioner = HardwareProvisioner::scan_hardware();
     let beeper = HardwareAcousticSignaler::new();
+
+    // Сканування таблиці розділів GPT накопичувача
+    let mut gpt = GptPartitionScanner::new();
+    let _ = gpt.scan_lba1_header(b"EFI PART\0\0\0\0");
 
     let win_p = match StorageScanner::probe_file_on_disk(cstr16!("game.exe")) {
         PhantomTarget::Unknown => MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00]),
@@ -123,6 +131,7 @@ fn main() -> Status {
     let mut ai_boost = AiWorkloadPredictor::new();
     let mut capture = FramebufferCapture::new();
     let mut workspaces = SmartWorkspaceManager::new();
+    let mut net_stack = RustNetStack::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -152,7 +161,7 @@ fn main() -> Status {
 
     let post = KernelSelfTest::run_boot_post(&mem, &vault, win_m.id, lin_m.base_addr);
     if post.total_passed == 2 {
-        beeper.emit_chime(880); // Акустичний сигнал успішного завантаження POST OK
+        beeper.emit_chime(880);
     }
 
     let mut console = SystemConsole::new();
@@ -162,8 +171,8 @@ fn main() -> Status {
 
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = if post.total_passed == 2 {
-        "HUMSYS V10.0 QUANTUM CORE - TYPE 'PLAY' / 'WORK' / 'LOCK' + ENTER"
+    let mut status = if post.total_passed == 2 && gpt.is_valid_gpt {
+        "HUMSYS V11.0 GPT+TCP/IP - [F12->N] NET STACK  [PLAY/WORK/LOCK]"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -230,7 +239,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [B]SCENE [R]CAPTURE [G]PAD [A]AI [K]VAULT [T]HUD"
+                    "HOST [F12]: [N]NET [B]SCENE [R]SHOT [G]PAD [A]AI [K]VAULT"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -248,6 +257,10 @@ fn main() -> Status {
                     1 => vswitch.route_packet(lin_p),
                     _ => vswitch.route_packet(and_p),
                 };
+                redraw = true;
+            }
+            UserAction::ProbeNetworkStack => {
+                status = net_stack.probe_network_health();
                 redraw = true;
             }
             UserAction::CaptureScreenshot => {
