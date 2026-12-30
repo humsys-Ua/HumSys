@@ -18,6 +18,7 @@ mod power_thermal;
 mod scanner;
 mod scheduler;
 mod snapshot_firewall;
+mod sys_console;
 mod syscalls;
 mod touch_bridge;
 
@@ -36,6 +37,7 @@ use power_thermal::PowerThermalController;
 use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
 use snapshot_firewall::SecuritySnapshotEngine;
+use sys_console::SystemConsole;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
@@ -70,7 +72,6 @@ fn main() -> Status {
 
     let _ = provisioner.install_all_drivers(&mut drv, win_m.id, lin_m.id, and_m.id);
 
-    // Ініціалізація менеджера бібліотек «Тільки завантаж» та Лаунчера (v1.7)
     let mut fetcher = LibraryFetcher::new();
     let _ = fetcher.fetch_for_phantom(win_p);
     let _ = fetcher.fetch_for_phantom(lin_p);
@@ -100,13 +101,14 @@ fn main() -> Status {
     let mut vault = SecuritySnapshotEngine::new();
     let _ = vault.inspect_policy(win_p, true);
 
+    let mut console = SystemConsole::new();
     let mut clipboard = CrossOsClipboard::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
     let mut input_ctrl = InputController::new();
 
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "HUMSYS READY - [F12] CMD (D:LIBS L:DOCK I:DRV) [ARROWS] WIN";
+    let mut status = "V1.8 TURNKEY OS - TYPE 'HELP' + ENTER OR PRESS [F12]";
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -145,24 +147,31 @@ fn main() -> Status {
                 PhantomWindow { owner: lin_p, title: "LINUX ELF", x: 270, y: 55, width: 240, height: 260, border_color: if active == 1 { org } else { BltPixel::new(168, 85, 247) } },
                 PhantomWindow { owner: and_p, title: "ANDROID DEX", x: and_rect.0, y: and_rect.1, width: and_rect.2, height: and_rect.3, border_color: if active == 2 { org } else { BltPixel::new(34, 197, 94) } },
             ];
-            let _ = Compositor::render_desktop(&wins, status, (touch.cursor_x as usize, touch.cursor_y as usize));
+            let display_line = if console.current_input().is_empty() {
+                status
+            } else {
+                console.current_input()
+            };
+            let _ = Compositor::render_desktop(&wins, display_line, (touch.cursor_x as usize, touch.cursor_y as usize));
             redraw = false;
         }
 
         match input_ctrl.poll_key() {
             UserAction::ToggleSystemOverlay => {
+                console.clear();
                 status = if input_ctrl.system_command_mode {
                     "HOST [F12]: [D]LIBS [L]DOCK [I]DRV [S]SNAP [P]PWR [M]MUTE [C]SYNC"
                 } else {
-                    "SAFE APP TYPING MODE ACTIVE"
+                    "CONSOLE MODE: TYPE HELP / STATUS / INFO / SAVE"
                 };
                 redraw = true;
             }
-            UserAction::AppTextChar(_) => {
-                status = "APP TYPING: KEYSTROKE ROUTED TO ACTIVE OS";
+            UserAction::AppTextChar(ch) => {
+                console.push_char(ch);
                 redraw = true;
             }
             UserAction::SwitchWindow => {
+                console.clear();
                 active = (active + 1) % 3;
                 status = match active {
                     0 => vswitch.route_packet(win_p),
@@ -212,11 +221,24 @@ fn main() -> Status {
                 status = vault.save_snapshot(active, target, addr, power.allowed_gpu_cap_percent);
                 redraw = true;
             }
-            UserAction::LaunchSelected => {
-                match active {
-                    0 => { let _ = SyscallTranslator::handle_windows_call(WindowsSyscall::DxgiPresentFrame { swapchain_id: 0, width: 1920, height: 1080 }); status = provisioner.report.cpu_vendor; }
-                    1 => { let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::DrmPageFlip { crtc_id: 1, width: 1920, height: 1080 }); status = "EXEC: POSIX DRM OK"; }
-                    _ => { let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchDown { local_x: 120, local_y: 130 }); status = "EXEC: ANDROID TAP OK"; }
+                        UserAction::LaunchSelected => {
+                if let Some(cmd_out) = console.execute_if_not_empty(power.profile) {
+                    status = cmd_out;
+                } else {
+                    match active {
+                        0 => {
+                            let _ = SyscallTranslator::handle_windows_call(WindowsSyscall::DxgiPresentFrame { swapchain_id: 0, width: 1920, height: 1080 });
+                            status = provisioner.report.cpu_vendor;
+                        }
+                        1 => {
+                            let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::DrmPageFlip { crtc_id: 1, width: 1920, height: 1080 });
+                            status = "EXEC: POSIX DRM OK";
+                        }
+                        _ => {
+                            let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchDown { local_x: 120, local_y: 130 });
+                            status = "EXEC: ANDROID TAP OK";
+                        }
+                    }
                 }
                 redraw = true;
             }
