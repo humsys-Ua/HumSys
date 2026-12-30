@@ -3,16 +3,18 @@
 
 mod drivers;
 mod graphics;
+mod input;
 mod ipc;
 mod memory;
 mod scanner;
 
 use drivers::{DeviceCategory, DriverPhantomRegistry};
 use graphics::{Compositor, PhantomWindow};
+use input::{InputController, UserAction};
 use ipc::{HardwareCommand, IpcMessage, RouteMode, RustOrchestrator};
 use log::info;
 use memory::MemoryManager;
-use scanner::{MagicScanner, PhantomTarget};
+use scanner::MagicScanner;
 use uefi::prelude::*;
 use uefi::proto::console::gop::BltPixel;
 
@@ -22,8 +24,8 @@ fn main() -> Status {
     uefi::helpers::init().expect("Помилка ініціалізації UEFI сервісів");
 
     info!("==================================================");
-    info!("   HumSys Microkernel v0.4.0 запущено!            ");
-    info!("   Driver Phantoms + Self-Healing Core активні    ");
+    info!("   HumSys Microkernel v0.5.0-alpha запущено!      ");
+    info!("   Керування: [TAB / Стрілки] Вікно | [ESC] Вихід ");
     info!("==================================================");
 
     // 2. Ініціалізація пам'яті та реєстру примар драйверів
@@ -40,22 +42,21 @@ fn main() -> Status {
         .allocate_sandbox(lin_phantom, 128, false)
         .expect("Помилка виділення пам'яті для Linux");
 
-    // 3. Монтування драйверів різних ОС у герметичні Примари
-    let gpu_slot = driver_registry
-        .mount_driver("nvlddmkm.sys (Windows GPU)", win_phantom, DeviceCategory::GpuGraphics, win_mem.id)
-        .expect("Помилка монтування GPU драйвера");
+    // 3. Монтування драйверів
+    let _ = driver_registry.mount_driver(
+        "nvlddmkm.sys (Windows GPU)",
+        win_phantom,
+        DeviceCategory::GpuGraphics,
+        win_mem.id,
+    );
+    let _ = driver_registry.mount_driver(
+        "iwlwifi.ko (Linux Wi-Fi)",
+        lin_phantom,
+        DeviceCategory::NetworkWifi,
+        lin_mem.id,
+    );
 
-    let _wifi_slot = driver_registry
-        .mount_driver("iwlwifi.ko (Linux Wi-Fi)", lin_phantom, DeviceCategory::NetworkWifi, lin_mem.id)
-        .expect("Помилка монтування Wi-Fi драйвера");
-
-    info!("[Drivers] Змонтовано примари драйверів Windows GPU та Linux Wi-Fi.");
-
-    // 4. Перевірка механізму самолікування (імітація збою драйвера відеокарти)
-    let recovery_status = driver_registry.recover_driver(gpu_slot);
-    info!("[Self-Heal] {}", recovery_status);
-
-    // 5. Запуск Швидкісного тунелю через шину Rust IPC
+    // 4. Активація Швидкісного тунелю через Rust IPC
     let game_msg = IpcMessage {
         source_phantom: win_phantom,
         route: RouteMode::TurboTunnel { gpu_quota_percent: 80 },
@@ -67,30 +68,61 @@ fn main() -> Status {
     };
     let _ = RustOrchestrator::dispatch(game_msg);
 
-    // 6. Відмальовування робочого столу HumSys
-    let desktop_windows = [
-        PhantomWindow {
-            owner: win_phantom,
-            x: 40,
-            y: 50,
-            width: 340,
-            height: 260,
-            border_color: BltPixel::new(59, 130, 246),
-        },
-        PhantomWindow {
-            owner: lin_phantom,
-            x: 410,
-            y: 50,
-            width: 340,
-            height: 260,
-            border_color: BltPixel::new(168, 85, 247),
-        },
-    ];
+    // 5. Головний інтерактивний цикл ядра (Event Loop)
+    let mut active_window: usize = 0; // 0 = Windows, 1 = Linux
+    let mut needs_redraw = true;
 
-    if let Ok((w, h)) = Compositor::render_desktop(&desktop_windows) {
-        info!("[Graphics] Робочий стіл HumSys активний ({}x{})", w, h);
+    loop {
+        if needs_redraw {
+            let win_border = if active_window == 0 {
+                BltPixel::new(249, 115, 22) // Активне вікно підсвічується помаранчевим
+            } else {
+                BltPixel::new(59, 130, 246)  // Неактивне Windows (синє)
+            };
+
+            let lin_border = if active_window == 1 {
+                BltPixel::new(249, 115, 22) // Активне вікно підсвічується помаранчевим
+            } else {
+                BltPixel::new(168, 85, 247)  // Неактивне Linux (фіолетове)
+            };
+
+            let desktop_windows = [
+                PhantomWindow {
+                    owner: win_phantom,
+                    x: 40,
+                    y: 50,
+                    width: 340,
+                    height: 260,
+                    border_color: win_border,
+                },
+                PhantomWindow {
+                    owner: lin_phantom,
+                    x: 410,
+                    y: 50,
+                    width: 340,
+                    height: 260,
+                    border_color: lin_border,
+                },
+            ];
+
+            let _ = Compositor::render_desktop(&desktop_windows);
+            needs_redraw = false;
+        }
+
+        // Опитуємо клавіатуру кожні 20 мілісекунд (щоб не навантажувати процесор на 100%)
+        match InputController::poll_key() {
+            UserAction::SwitchWindow => {
+                active_window = if active_window == 0 { 1 } else { 0 };
+                needs_redraw = true;
+            }
+            UserAction::ExitSystem => {
+                break;
+            }
+            _ => {}
+        }
+
+        boot::stall(20_000);
     }
 
-    boot::stall(10_000_000);
     Status::SUCCESS
 }
