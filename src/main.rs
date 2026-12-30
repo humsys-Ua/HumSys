@@ -278,16 +278,7 @@ fn main() -> Status {
                 power.allowed_gpu_cap_percent,
             ) {
                 scaler.sync_resolution(rw, rh);
-                        }
-            
-                &wins,
-                display_line,
-                (touch.cursor_x as usize, touch.cursor_y as usize),
-                skin,
-                &hud,
-                power.package_temp_celsius,
-                power.allowed_gpu_cap_percent,
-            );
+            }
             redraw = false;
         }
 
