@@ -29,7 +29,8 @@ pub enum UserAction {
     CycleDisplayTopology,
     VerifyHumanBio,
     RunAutomationMacro,
-    ScanUsbHotplug, // F12 -> X (Сканувати USB-пристрої)
+    ScanUsbHotplug,
+    ToggleHybridSleep, // F12 -> Z (Миттєвий сон / пробудження системи)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -99,6 +100,7 @@ impl InputController {
                             0x0068 | 0x0048 => UserAction::VerifyHumanBio,
                             0x006A | 0x004A => UserAction::RunAutomationMacro,
                             0x0078 | 0x0058 => UserAction::ScanUsbHotplug,
+                            0x007A | 0x005A => UserAction::ToggleHybridSleep,
                             _ => UserAction::None,
                         };
                     }
