@@ -23,8 +23,9 @@ pub enum UserAction {
     ToggleCryptoSeal,
     SyncGamepadBridge,
     TriggerAiBoost,
-    CaptureScreenshot, // F12 -> R (Зробити скріншот екрана у VFS)
-    CycleWorkspace,    // F12 -> B (Перемкнути робочу сцену)
+    CaptureScreenshot,
+    CycleWorkspace,
+    ProbeNetworkStack, // F12 -> N (Діагностика мережевого стеку TCP/IP)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -89,6 +90,7 @@ impl InputController {
                             0x0061 | 0x0041 => UserAction::TriggerAiBoost,
                             0x0072 | 0x0052 => UserAction::CaptureScreenshot,
                             0x0062 | 0x0042 => UserAction::CycleWorkspace,
+                            0x006E | 0x004E => UserAction::ProbeNetworkStack,
                             _ => UserAction::None,
                         };
                     }
