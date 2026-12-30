@@ -7,7 +7,8 @@ use uefi::proto::console::text::{Input, Key, ScanCode};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserAction {
     SwitchWindow,   // Перемкнути фокус між Примарами (Tab або Стрілки)
-    LaunchSelected, // Запустити активну програму (Enter)
+    LaunchSelected, // Запустити системний виклик активної програми (Enter)
+    CrossCopyPaste, // Передати дані через спільний буфер обміну між ОС (Клавіша C)
     ExitSystem,     // Вихід із системи (Esc)
     None,           // Клавіш не натиснуто
 }
@@ -28,19 +29,19 @@ impl InputController {
 
         if let Ok(Some(key)) = input.read_key() {
             return match key {
-                // Клавіша Esc
                 Key::Special(ScanCode::ESCAPE) => UserAction::ExitSystem,
-                // Стрілки вліво або вправо
                 Key::Special(ScanCode::LEFT) | Key::Special(ScanCode::RIGHT) => {
                     UserAction::SwitchWindow
                 }
-                // Клавіша Tab (код '\t') або Enter (код '\r')
                 Key::Printable(c) => {
                     let ch = u16::from(c);
                     if ch == 0x0009 {
                         UserAction::SwitchWindow
                     } else if ch == 0x000D {
                         UserAction::LaunchSelected
+                    } else if ch == 0x0063 || ch == 0x0043 {
+                        // Клавіша 'c' або 'C'
+                        UserAction::CrossCopyPaste
                     } else {
                         UserAction::None
                     }
