@@ -9,16 +9,17 @@ mod ipc;
 mod loader;
 mod memory;
 mod scanner;
+mod syscalls;
 
 use drivers::{DeviceCategory, DriverPhantomRegistry};
 use fs::StorageScanner;
 use graphics::{Compositor, PhantomWindow};
 use input::{InputController, UserAction};
-use ipc::{HardwareCommand, IpcMessage, RouteMode, RustOrchestrator};
 use loader::BinaryLoader;
 use log::info;
 use memory::MemoryManager;
 use scanner::{MagicScanner, PhantomTarget};
+use syscalls::{LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use uefi::prelude::*;
 use uefi::proto::console::gop::BltPixel;
 
@@ -28,8 +29,8 @@ fn main() -> Status {
     uefi::helpers::init().expect("Помилка ініціалізації UEFI сервісів");
 
     info!("==================================================");
-    info!("   HumSys Microkernel v0.6.0 запущено!            ");
-    info!("   PE/ELF Binary Loader + Примари ОС активні      ");
+    info!("   HumSys Microkernel v0.7.0 запущено!            ");
+    info!("   [TAB] Вікно | [ENTER] Системний виклик | [ESC] ");
     info!("==================================================");
 
     // 2. Перевіряємо реальні файли на диску
@@ -48,21 +49,21 @@ fn main() -> Status {
         MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46])
     };
 
-    // 3. Тестові 64-байтні заголовки для обчислення точок входу (Entry Points)
+    // 3. Розбір заголовків PE/ELF та обчислення точок входу
     let mut sample_win_header = [0u8; 64];
-    sample_win_header[0..2].copy_from_slice(&[0x4D, 0x5A]); // MZ
-    sample_win_header[60..64].copy_from_slice(&0x80u32.to_le_bytes()); // PE offset
+    sample_win_header[0..2].copy_from_slice(&[0x4D, 0x5A]);
+    sample_win_header[60..64].copy_from_slice(&0x80u32.to_le_bytes());
 
     let mut sample_lin_header = [0u8; 64];
-    sample_lin_header[0..5].copy_from_slice(&[0x7F, 0x45, 0x4C, 0x46, 0x02]); // ELF 64-bit
-    sample_lin_header[24..32].copy_from_slice(&0x401000u64.to_le_bytes()); // Entry point
+    sample_lin_header[0..5].copy_from_slice(&[0x7F, 0x45, 0x4C, 0x46, 0x02]);
+    sample_lin_header[24..32].copy_from_slice(&0x401000u64.to_le_bytes());
 
-    let win_image = BinaryLoader::parse_binary(&sample_win_header, win_phantom)
+    let _win_image = BinaryLoader::parse_binary(&sample_win_header, win_phantom)
         .expect("Помилка розбору Windows PE");
-    let lin_image = BinaryLoader::parse_binary(&sample_lin_header, lin_phantom)
+    let _lin_image = BinaryLoader::parse_binary(&sample_lin_header, lin_phantom)
         .expect("Помилка розбору Linux ELF");
 
-    // 4. Виділення ізольованої пам'яті та обчислення реальних адрес запуску
+    // 4. Виділення ізольованої пам'яті та монтування драйверів
     let mut mem_manager = MemoryManager::new(0x0100_0000);
     let mut driver_registry = DriverPhantomRegistry::new();
 
@@ -73,16 +74,6 @@ fn main() -> Status {
         .allocate_sandbox(lin_phantom, 128, false)
         .expect("Помилка пам'яті Linux");
 
-    info!(
-        "[Loader] Windows PE готова -> Старт у пісочниці за адресою: {:#X}",
-        win_mem.base_addr + win_image.entry_point_offset
-    );
-    info!(
-        "[Loader] Linux ELF  готова -> Старт у пісочниці за адресою: {:#X}",
-        lin_mem.base_addr + lin_image.entry_point_offset
-    );
-
-    // 5. Монтування драйверів та налаштування шини IPC
     let _ = driver_registry.mount_driver(
         "nvlddmkm.sys (Windows GPU)",
         win_phantom,
@@ -96,16 +87,16 @@ fn main() -> Status {
         lin_mem.id,
     );
 
-    let game_msg = IpcMessage {
-        source_phantom: win_phantom,
-        route: RouteMode::TurboTunnel { gpu_quota_percent: 80 },
-        command: HardwareCommand::GpuRenderFrame {
-            buffer_id: win_mem.id as u32,
-            width: 1920,
-            height: 1080,
-        },
-    };
-    let _ = RustOrchestrator::dispatch(game_msg);
+    // 5. Тестовий паралельний виклик обох систем через перекладач Rust
+    let _ = SyscallTranslator::handle_windows_call(WindowsSyscall::DxgiPresentFrame {
+        swapchain_id: win_mem.id as u32,
+        width: 1920,
+        height: 1080,
+    });
+    let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::SysWrite {
+        fd: 1,
+        count: 4096,
+    });
 
     // 6. Головний інтерактивний цикл ядра (Event Loop)
     let mut active_window: usize = 0;
@@ -151,6 +142,25 @@ fn main() -> Status {
         match InputController::poll_key() {
             UserAction::SwitchWindow => {
                 active_window = if active_window == 0 { 1 } else { 0 };
+                needs_redraw = true;
+            }
+            UserAction::LaunchSelected => {
+                // Виконуємо живий системний виклик обраної Примари при натисканні Enter
+                if active_window == 0 {
+                    let _ = SyscallTranslator::handle_windows_call(
+                        WindowsSyscall::DxgiPresentFrame {
+                            swapchain_id: win_mem.id as u32,
+                            width: 1920,
+                            height: 1080,
+                        },
+                    );
+                } else {
+                    let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::DrmPageFlip {
+                        crtc_id: lin_mem.id as u32,
+                        width: 1920,
+                        height: 1080,
+                    });
+                }
                 needs_redraw = true;
             }
             UserAction::ExitSystem => {
