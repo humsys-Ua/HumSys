@@ -6,6 +6,7 @@ mod fs;
 mod graphics;
 mod input;
 mod ipc;
+mod loader;
 mod memory;
 mod scanner;
 
@@ -14,6 +15,7 @@ use fs::StorageScanner;
 use graphics::{Compositor, PhantomWindow};
 use input::{InputController, UserAction};
 use ipc::{HardwareCommand, IpcMessage, RouteMode, RustOrchestrator};
+use loader::BinaryLoader;
 use log::info;
 use memory::MemoryManager;
 use scanner::{MagicScanner, PhantomTarget};
@@ -26,41 +28,61 @@ fn main() -> Status {
     uefi::helpers::init().expect("Помилка ініціалізації UEFI сервісів");
 
     info!("==================================================");
-    info!("   HumSys Microkernel v0.5.0 запущено!            ");
-    info!("   Файлова система UEFI + Клавіатура активні      ");
+    info!("   HumSys Microkernel v0.6.0 запущено!            ");
+    info!("   PE/ELF Binary Loader + Примари ОС активні      ");
     info!("==================================================");
 
-    // 2. Перевіряємо реальні файли на завантажувальному диску (флешці/SSD)
+    // 2. Перевіряємо реальні файли на диску
     let disk_win = StorageScanner::probe_file_on_disk(cstr16!("game.exe"));
     let disk_lin = StorageScanner::probe_file_on_disk(cstr16!("app.elf"));
 
-    // Якщо файли знайдено на диску — беремо їхні реальні сигнатури, інакше — вбудовані профілі
     let win_phantom = if disk_win != PhantomTarget::Unknown {
-        info!("[Storage] На диску знайдено реальний Windows файл: game.exe");
         disk_win
     } else {
         MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00])
     };
 
     let lin_phantom = if disk_lin != PhantomTarget::Unknown {
-        info!("[Storage] На диску знайдено реальний Linux файл: app.elf");
         disk_lin
     } else {
         MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46])
     };
 
-    // 3. Ініціалізація ізольованої пам'яті та реєстру примар драйверів
+    // 3. Тестові 64-байтні заголовки для обчислення точок входу (Entry Points)
+    let mut sample_win_header = [0u8; 64];
+    sample_win_header[0..2].copy_from_slice(&[0x4D, 0x5A]); // MZ
+    sample_win_header[60..64].copy_from_slice(&0x80u32.to_le_bytes()); // PE offset
+
+    let mut sample_lin_header = [0u8; 64];
+    sample_lin_header[0..5].copy_from_slice(&[0x7F, 0x45, 0x4C, 0x46, 0x02]); // ELF 64-bit
+    sample_lin_header[24..32].copy_from_slice(&0x401000u64.to_le_bytes()); // Entry point
+
+    let win_image = BinaryLoader::parse_binary(&sample_win_header, win_phantom)
+        .expect("Помилка розбору Windows PE");
+    let lin_image = BinaryLoader::parse_binary(&sample_lin_header, lin_phantom)
+        .expect("Помилка розбору Linux ELF");
+
+    // 4. Виділення ізольованої пам'яті та обчислення реальних адрес запуску
     let mut mem_manager = MemoryManager::new(0x0100_0000);
     let mut driver_registry = DriverPhantomRegistry::new();
 
     let win_mem = mem_manager
         .allocate_sandbox(win_phantom, 512, true)
-        .expect("Помилка виділення пам'яті для Windows");
+        .expect("Помилка пам'яті Windows");
     let lin_mem = mem_manager
         .allocate_sandbox(lin_phantom, 128, false)
-        .expect("Помилка виділення пам'яті для Linux");
+        .expect("Помилка пам'яті Linux");
 
-    // 4. Монтування драйверів у герметичні Примари
+    info!(
+        "[Loader] Windows PE готова -> Старт у пісочниці за адресою: {:#X}",
+        win_mem.base_addr + win_image.entry_point_offset
+    );
+    info!(
+        "[Loader] Linux ELF  готова -> Старт у пісочниці за адресою: {:#X}",
+        lin_mem.base_addr + lin_image.entry_point_offset
+    );
+
+    // 5. Монтування драйверів та налаштування шини IPC
     let _ = driver_registry.mount_driver(
         "nvlddmkm.sys (Windows GPU)",
         win_phantom,
@@ -74,7 +96,6 @@ fn main() -> Status {
         lin_mem.id,
     );
 
-    // 5. Активація Швидкісного тунелю через Rust IPC
     let game_msg = IpcMessage {
         source_phantom: win_phantom,
         route: RouteMode::TurboTunnel { gpu_quota_percent: 80 },
