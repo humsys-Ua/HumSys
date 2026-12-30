@@ -28,7 +28,8 @@ pub enum UserAction {
     ProbeNetworkStack,
     CycleDisplayTopology,
     VerifyHumanBio,
-    RunAutomationMacro, // F12 -> J (Запустити макрос автоматизації)
+    RunAutomationMacro,
+    ScanUsbHotplug, // F12 -> X (Сканувати USB-пристрої)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -97,6 +98,7 @@ impl InputController {
                             0x006F | 0x004F => UserAction::CycleDisplayTopology,
                             0x0068 | 0x0048 => UserAction::VerifyHumanBio,
                             0x006A | 0x004A => UserAction::RunAutomationMacro,
+                            0x0078 | 0x0058 => UserAction::ScanUsbHotplug,
                             _ => UserAction::None,
                         };
                     }
