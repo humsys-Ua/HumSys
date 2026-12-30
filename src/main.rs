@@ -12,6 +12,7 @@ mod memory;
 mod scanner;
 mod scheduler;
 mod syscalls;
+mod touch_bridge;
 
 use drivers::{DeviceCategory, DriverPhantomRegistry};
 use fs::StorageScanner;
@@ -21,153 +22,110 @@ use loader::BinaryLoader;
 use memory::MemoryManager;
 use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
-use syscalls::{LinuxSyscall, SyscallTranslator, WindowsSyscall};
+use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
+use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
 use uefi::proto::console::gop::BltPixel;
 
 #[entry]
 fn main() -> Status {
-    uefi::helpers::init().expect("Помилка ініціалізації UEFI сервісів");
+    uefi::helpers::init().expect("UEFI init failed");
 
-    // 1. Сканування реальних файлів на диску або використання вбудованих сигнатур
-    let disk_win = StorageScanner::probe_file_on_disk(cstr16!("game.exe"));
-    let disk_lin = StorageScanner::probe_file_on_disk(cstr16!("app.elf"));
-
-    let win_phantom = if disk_win != PhantomTarget::Unknown {
-        disk_win
-    } else {
-        MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00])
+    let win_p = match StorageScanner::probe_file_on_disk(cstr16!("game.exe")) {
+        PhantomTarget::Unknown => MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00]),
+        t => t,
+    };
+    let lin_p = match StorageScanner::probe_file_on_disk(cstr16!("app.elf")) {
+        PhantomTarget::Unknown => MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46]),
+        t => t,
+    };
+    let and_p = match StorageScanner::probe_file_on_disk(cstr16!("app.dex")) {
+        PhantomTarget::Unknown => MagicScanner::identify(&[0x64, 0x65, 0x78, 0x0A]),
+        t => t,
     };
 
-    let lin_phantom = if disk_lin != PhantomTarget::Unknown {
-        disk_lin
-    } else {
-        MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46])
-    };
+    let _ = BinaryLoader::parse_binary(&[0u8; 64], and_p);
 
-    // 2. Розбір заголовків PE/ELF
-    let mut sample_win_header = [0u8; 64];
-    sample_win_header[0..2].copy_from_slice(&[0x4D, 0x5A]);
-    sample_win_header[60..64].copy_from_slice(&0x80u32.to_le_bytes());
+    let mut mem = MemoryManager::new(0x0100_0000);
+    let mut drv = DriverPhantomRegistry::new();
+    let win_m = mem.allocate_sandbox(win_p, 512, true).unwrap();
+    let lin_m = mem.allocate_sandbox(lin_p, 128, false).unwrap();
+    let and_m = mem.allocate_sandbox(and_p, 256, false).unwrap();
 
-    let mut sample_lin_header = [0u8; 64];
-    sample_lin_header[0..5].copy_from_slice(&[0x7F, 0x45, 0x4C, 0x46, 0x02]);
-    sample_lin_header[24..32].copy_from_slice(&0x401000u64.to_le_bytes());
+    let _ = drv.mount_driver("nvlddmkm.sys", win_p, DeviceCategory::GpuGraphics, win_m.id);
+    let _ = drv.mount_driver("iwlwifi.ko", lin_p, DeviceCategory::NetworkWifi, lin_m.id);
+    let _ = drv.mount_driver("android.input", and_p, DeviceCategory::AudioInput, and_m.id);
 
-    let _ = BinaryLoader::parse_binary(&sample_win_header, win_phantom);
-    let _ = BinaryLoader::parse_binary(&sample_lin_header, lin_phantom);
+    let mut cpu = TaskScheduler::new();
+    let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
+    let _ = cpu.spawn_task(win_p, TaskPriority::GamingTurbo);
+    let _ = cpu.spawn_task(lin_p, TaskPriority::StandardApp);
+    let _ = cpu.spawn_task(and_p, TaskPriority::StandardApp);
 
-    // 3. Виділення ізольованої пам'яті та монтування драйверів
-    let mut mem_manager = MemoryManager::new(0x0100_0000);
-    let mut driver_registry = DriverPhantomRegistry::new();
-
-    let win_mem = mem_manager.allocate_sandbox(win_phantom, 512, true).unwrap();
-    let lin_mem = mem_manager.allocate_sandbox(lin_phantom, 128, false).unwrap();
-
-    let _ = driver_registry.mount_driver(
-        "nvlddmkm.sys",
-        win_phantom,
-        DeviceCategory::GpuGraphics,
-        win_mem.id,
-    );
-    let _ = driver_registry.mount_driver(
-        "iwlwifi.ko",
-        lin_phantom,
-        DeviceCategory::NetworkWifi,
-        lin_mem.id,
-    );
-
-    // 4. Ініціалізація планувальника процесора CPU (v0.9.0)
-    let mut cpu_scheduler = TaskScheduler::new();
-    let _ = cpu_scheduler.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
-    let _ = cpu_scheduler.spawn_task(win_phantom, TaskPriority::GamingTurbo);
-    let _ = cpu_scheduler.spawn_task(lin_phantom, TaskPriority::StandardApp);
-
-    // 5. Головний інтерактивний цикл ядра (Event Loop)
-    let mut active_window: usize = 0;
-    let mut needs_redraw = true;
-    let mut status_text = "V0.9 CPU SCHEDULER READY - [TAB] WINDOW [ENTER] RUN";
+    let mut touch = MouseToTouchBridge::new(560, 150);
+    let mut active: usize = 0;
+    let mut redraw = true;
+    let mut status = "V1.0 READY - [TAB] WINDOW  [LMB ANDROID] TOUCH/SWIPE";
+    let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
-        // Планувальник CPU виділяє квант часу наступній Примарі в черзі
-        let _active_task = cpu_scheduler.schedule_tick();
+        let _ = cpu.schedule_tick();
 
-        if needs_redraw {
-            let win_border = if active_window == 0 {
-                BltPixel::new(249, 115, 22)
-            } else {
-                BltPixel::new(59, 130, 246)
-            };
+        if let Some(ev) = touch.poll_touch(800, 600) {
+            redraw = true;
+            match ev {
+                AndroidTouchEvent::TouchDown { x, y } => {
+                    if let Some((lx, ly)) = MouseToTouchBridge::map_to_window(x, y, and_rect.0, and_rect.1, and_rect.2, and_rect.3) {
+                        active = 2;
+                        let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchDown { local_x: lx, local_y: ly });
+                        status = "ANDROID: FINGER DOWN (LMB CLICK)";
+                    }
+                }
+                AndroidTouchEvent::TouchMove { x, y } => {
+                    if let Some((lx, ly)) = MouseToTouchBridge::map_to_window(x, y, and_rect.0, and_rect.1, and_rect.2, and_rect.3) {
+                        let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchSwipe { local_x: lx, local_y: ly });
+                        status = "ANDROID: FINGER SWIPE (LMB DRAG)";
+                    }
+                }
+                AndroidTouchEvent::TouchUp { x, y } => {
+                    if let Some((lx, ly)) = MouseToTouchBridge::map_to_window(x, y, and_rect.0, and_rect.1, and_rect.2, and_rect.3) {
+                        let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchUp { local_x: lx, local_y: ly });
+                        status = "ANDROID: FINGER RELEASED";
+                    }
+                }
+                AndroidTouchEvent::Hover { .. } => {}
+            }
+        }
 
-            let lin_border = if active_window == 1 {
-                BltPixel::new(249, 115, 22)
-            } else {
-                BltPixel::new(168, 85, 247)
-            };
-
-            let desktop_windows = [
-                PhantomWindow {
-                    owner: win_phantom,
-                    title: "WINDOWS PE",
-                    x: 40,
-                    y: 55,
-                    width: 340,
-                    height: 260,
-                    border_color: win_border,
-                },
-                PhantomWindow {
-                    owner: lin_phantom,
-                    title: "LINUX ELF",
-                    x: 410,
-                    y: 55,
-                    width: 340,
-                    height: 260,
-                    border_color: lin_border,
-                },
+        if redraw {
+            let org = BltPixel::new(249, 115, 22);
+            let wins = [
+                PhantomWindow { owner: win_p, title: "WINDOWS PE", x: 20, y: 55, width: 240, height: 260, border_color: if active == 0 { org } else { BltPixel::new(59, 130, 246) } },
+                PhantomWindow { owner: lin_p, title: "LINUX ELF", x: 270, y: 55, width: 240, height: 260, border_color: if active == 1 { org } else { BltPixel::new(168, 85, 247) } },
+                PhantomWindow { owner: and_p, title: "ANDROID DEX", x: and_rect.0, y: and_rect.1, width: and_rect.2, height: and_rect.3, border_color: if active == 2 { org } else { BltPixel::new(34, 197, 94) } },
             ];
-
-            let _ = Compositor::render_desktop(&desktop_windows, status_text);
-            needs_redraw = false;
+            let _ = Compositor::render_desktop(&wins, status, (touch.cursor_x as usize, touch.cursor_y as usize));
+            redraw = false;
         }
 
         match InputController::poll_key() {
             UserAction::SwitchWindow => {
-                active_window = if active_window == 0 { 1 } else { 0 };
-                status_text = if active_window == 0 {
-                    "CPU FOCUS: WINDOWS (16MS TURBO SLICE)"
-                } else {
-                    "CPU FOCUS: LINUX (8MS STANDARD SLICE)"
-                };
-                needs_redraw = true;
+                active = (active + 1) % 3;
+                status = match active { 0 => "FOCUS: WINDOWS PE", 1 => "FOCUS: LINUX ELF", _ => "FOCUS: ANDROID DEX (TOUCH)" };
+                redraw = true;
             }
             UserAction::LaunchSelected => {
-                if active_window == 0 {
-                    let _ = SyscallTranslator::handle_windows_call(
-                        WindowsSyscall::DxgiPresentFrame {
-                            swapchain_id: win_mem.id as u32,
-                            width: 1920,
-                            height: 1080,
-                        },
-                    );
-                    status_text = "EXEC: WIN32 DXGI FRAME -> TURBO TUNNEL OK";
-                } else {
-                    let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::DrmPageFlip {
-                        crtc_id: lin_mem.id as u32,
-                        width: 1920,
-                        height: 1080,
-                    });
-                    status_text = "EXEC: POSIX DRM FLIP -> SAFE RUST BUS OK";
+                match active {
+                    0 => { let _ = SyscallTranslator::handle_windows_call(WindowsSyscall::DxgiPresentFrame { swapchain_id: 0, width: 1920, height: 1080 }); status = "EXEC: WIN32 DXGI OK"; }
+                    1 => { let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::DrmPageFlip { crtc_id: 1, width: 1920, height: 1080 }); status = "EXEC: POSIX DRM OK"; }
+                    _ => { let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchDown { local_x: 120, local_y: 130 }); status = "EXEC: ANDROID TAP OK"; }
                 }
-                needs_redraw = true;
+                redraw = true;
             }
-            UserAction::ExitSystem => {
-                break;
-            }
+            UserAction::ExitSystem => break,
             _ => {}
         }
-
         boot::stall(20_000);
     }
-
     Status::SUCCESS
 }
