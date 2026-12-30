@@ -14,6 +14,7 @@ mod drivers;
 mod font;
 mod fs;
 mod gamepad_bridge;
+mod gesture_pad;
 mod gpt_storage;
 mod graphics;
 mod hardware_beep;
@@ -41,6 +42,7 @@ mod tcp_stack;
 mod telemetry_hud;
 mod touch_bridge;
 mod ui_widgets;
+mod usb_hotplug;
 mod vfs_bridge;
 mod vm_executor;
 mod window_manager;
@@ -58,6 +60,7 @@ use crypto_vault::CryptoMemoryVault;
 use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
 use gamepad_bridge::UniversalGamepadBridge;
+use gesture_pad::GestureNavigationEngine;
 use gpt_storage::GptPartitionScanner;
 use graphics::Compositor;
 use hardware_beep::HardwareAcousticSignaler;
@@ -83,6 +86,7 @@ use tcp_stack::RustNetStack;
 use telemetry_hud::TelemetryHud;
 use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
+use usb_hotplug::UsbHotplugMonitor;
 use vfs_bridge::UnifiedVfsBridge;
 use vm_executor::SandboxExecutor;
 use window_manager::{DynamicWindowManager, LayoutMode};
@@ -142,6 +146,8 @@ fn main() -> Status {
     let mut displays = MultiDisplayController::new();
     let mut bio_auth = HumanBioAuth::new();
     let mut macros = UserMacroEngine::new();
+    let mut usb_mon = UsbHotplugMonitor::new();
+    let mut gestures = GestureNavigationEngine::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -182,7 +188,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 && bio_auth.is_owner_verified {
-        "HUMSYS V13.0 SOUND+MACROS - [F12->J] MACRO  [PLAY/WORK/LOCK]"
+        "HUMSYS V14.0 USB+GESTURES - [RMB] NEXT OS  [F12->X] USB SCAN"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -190,6 +196,14 @@ fn main() -> Status {
         let _ = cpu.schedule_tick();
         if let Some(opt_msg) = watchdog.pulse() {
             status = opt_msg;
+            redraw = true;
+        }
+
+        if gestures.poll_quick_gesture() {
+            active = (active + 1) % 3;
+            let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
+            AcousticThemePlayer::play_os_feedback(&beeper, target);
+            status = "GESTURE [RMB]: SWITCHED ACTIVE OS PHANTOM";
             redraw = true;
         }
 
@@ -249,7 +263,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [J]MACRO [O]DISPLAY [H]BIO [N]NET [B]SCENE [R]SHOT"
+                    "HOST [F12]: [X]USB [J]MACRO [O]DISPLAY [H]BIO [N]NET [B]SCENE"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -265,6 +279,10 @@ fn main() -> Status {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 AcousticThemePlayer::play_os_feedback(&beeper, target);
                 status = vswitch.route_packet(target);
+                redraw = true;
+            }
+            UserAction::ScanUsbHotplug => {
+                status = usb_mon.scan_bus();
                 redraw = true;
             }
             UserAction::RunAutomationMacro => {
@@ -400,7 +418,7 @@ fn main() -> Status {
                             wm.mode = LayoutMode::SplitTrio;
                             clipboard.copy_from_phantom(win_p, b"WORK_SYNC");
                         }
-                        HumanIntent::ActivateVaultLock => {
+                                                HumanIntent::ActivateVaultLock => {
                             if !crypto_vault.is_sealed {
                                 let _ = crypto_vault.toggle_seal();
                             }
