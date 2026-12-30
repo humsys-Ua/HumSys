@@ -42,7 +42,8 @@ impl MouseToTouchBridge {
         self.cursor_x = (self.cursor_x + dx).clamp(0, max_w - 8);
         self.cursor_y = (self.cursor_y + dy).clamp(0, max_h - 8);
 
-        let is_pressed = state.left_button;
+        // state.button[0] — це ліва кнопка миші в uefi 0.32
+        let is_pressed = state.button[0];
 
         let event = match (self.was_left_pressed, is_pressed) {
             (false, true) => Some(AndroidTouchEvent::TouchDown {
