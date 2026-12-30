@@ -44,6 +44,7 @@ mod selftest;
 mod sleep_state;
 mod snapshot_firewall;
 mod sound_themes;
+mod sovereign_core;
 mod sys_console;
 mod syscalls;
 mod tcp_stack;
@@ -53,6 +54,7 @@ mod ui_widgets;
 mod usb_hotplug;
 mod vfs_bridge;
 mod vm_executor;
+mod welcome_tour;
 mod window_manager;
 mod wireless_mesh;
 mod workspaces;
@@ -97,6 +99,7 @@ use selftest::KernelSelfTest;
 use sleep_state::SleepHibernationEngine;
 use snapshot_firewall::SecuritySnapshotEngine;
 use sound_themes::AcousticThemePlayer;
+use sovereign_core::SovereignMasterCore;
 use sys_console::SystemConsole;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use tcp_stack::RustNetStack;
@@ -106,6 +109,7 @@ use uefi::prelude::*;
 use usb_hotplug::UsbHotplugMonitor;
 use vfs_bridge::UnifiedVfsBridge;
 use vm_executor::SandboxExecutor;
+use welcome_tour::HumanWelcomeAssistant;
 use window_manager::{DynamicWindowManager, LayoutMode};
 use wireless_mesh::WirelessMeshController;
 use workspaces::SmartWorkspaceManager;
@@ -174,6 +178,7 @@ fn main() -> Status {
     let mut npu = LocalNeuralEngine::new();
     let mut focus_shield = DeepFocusShield::new();
     let mut ota = AtomicOtaUpdater::new();
+    let mut sovereign = SovereignMasterCore::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -215,7 +220,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 && blackbox.fault_events_intercepted == 0 {
-        "HUMSYS V19.0 FOCUS+OTA - [F12->3] SHIELD  [F12->4] OTA A/B"
+        HumanWelcomeAssistant::get_quick_tip(0)
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -292,7 +297,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [3]SHIELD [4]OTA [1]EYE [2]NPU [Y]WIFI [Q]BAT"
+                    "HOST [F12]: [0]HARMONY [3]SHIELD [4]OTA [1]EYE [2]NPU"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -308,6 +313,10 @@ fn main() -> Status {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 AcousticThemePlayer::play_os_feedback(&beeper, target);
                 status = vswitch.route_packet(target);
+                redraw = true;
+            }
+            UserAction::EngageSovereignHarmony => {
+                status = sovereign.engage_harmony();
                 redraw = true;
             }
             UserAction::ToggleFocusShield => {
