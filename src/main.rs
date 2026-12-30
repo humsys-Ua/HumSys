@@ -7,6 +7,7 @@ mod audio_mixer;
 mod bridge_services;
 mod chameleon;
 mod cloud_sync;
+mod crypto_vault;
 mod drivers;
 mod font;
 mod fs;
@@ -19,6 +20,7 @@ mod memory;
 mod pkg_fetcher;
 mod plugin_bus;
 mod power_thermal;
+mod rtc_clock;
 mod scanner;
 mod scheduler;
 mod selftest;
@@ -38,6 +40,7 @@ use audio_mixer::RustAudioMixer;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use chameleon::ChameleonEngine;
 use cloud_sync::ProfileMigrationBridge;
+use crypto_vault::CryptoMemoryVault;
 use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
 use graphics::Compositor;
@@ -102,6 +105,7 @@ fn main() -> Status {
     let mut migration = ProfileMigrationBridge::new();
     let mut plugins = PluginExtensionBus::new();
     let mut hud = TelemetryHud::new();
+    let mut crypto_vault = CryptoMemoryVault::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -139,7 +143,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 {
-        "HUMSYS V6.0 EXCLUSIVE - [F12->E] PLUGINS  [F12->T] TELEMETRY"
+        "HUMSYS V7.0 RTC+CRYPTO - [F12->K] VAULT SEAL  [F12->T] HUD"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -206,7 +210,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [E]PLUGINS [T]HUD [W]LAYOUT [U]SYNC [V]VFS"
+                    "HOST [F12]: [K]VAULT [E]PLUGINS [T]HUD [W]LAYOUT [U]SYNC"
                 } else {
                     "CONSOLE MODE: TYPE HELP / STATUS / INFO / SAVE"
                 };
@@ -224,6 +228,10 @@ fn main() -> Status {
                     1 => vswitch.route_packet(lin_p),
                     _ => vswitch.route_packet(and_p),
                 };
+                redraw = true;
+            }
+            UserAction::ToggleCryptoSeal => {
+                status = crypto_vault.toggle_seal();
                 redraw = true;
             }
             UserAction::CycleKernelPlugin => {
