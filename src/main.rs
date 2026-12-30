@@ -12,6 +12,7 @@ mod chameleon;
 mod cloud_sync;
 mod crash_guard;
 mod crypto_vault;
+mod display_scaler;
 mod drivers;
 mod eye_comfort;
 mod font;
@@ -65,6 +66,7 @@ use chameleon::ChameleonEngine;
 use cloud_sync::ProfileMigrationBridge;
 use crash_guard::KernelBlackBox;
 use crypto_vault::CryptoMemoryVault;
+use display_scaler::AdaptiveDisplayScaler;
 use drivers::DriverPhantomRegistry;
 use eye_comfort::EyeComfortEngine;
 use fs::StorageScanner;
@@ -200,6 +202,7 @@ fn main() -> Status {
 
     let mut console = SystemConsole::new();
     let mut clipboard = CrossOsClipboard::new();
+    let mut scaler = AdaptiveDisplayScaler::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
     let mut input_ctrl = InputController::new();
 
@@ -225,9 +228,9 @@ fn main() -> Status {
             redraw = true;
         }
 
-        let (wins, and_rect) = wm.compute_windows(active, win_p, lin_p, and_p);
+        let (wins, and_rect) = wm.compute_windows(active, scaler.width, scaler.height, win_p, lin_p, and_p);
 
-        if let Some(ev) = touch.poll_touch(800, 600) {
+        if let Some(ev) = touch.poll_touch(scaler.width, scaler.height) {
             redraw = true;
             match ev {
                 AndroidTouchEvent::TouchDown { x, y } => {
@@ -265,7 +268,18 @@ fn main() -> Status {
             } else {
                 console.current_input()
             };
-            let _ = Compositor::render_desktop(
+            if let Ok((rw, rh)) = Compositor::render_desktop(
+                &wins,
+                display_line,
+                (touch.cursor_x as usize, touch.cursor_y as usize),
+                skin,
+                &hud,
+                power.package_temp_celsius,
+                power.allowed_gpu_cap_percent,
+            ) {
+                scaler.sync_resolution(rw, rh);
+                        }
+            
                 &wins,
                 display_line,
                 (touch.cursor_x as usize, touch.cursor_y as usize),
