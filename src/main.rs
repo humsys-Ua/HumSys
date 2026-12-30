@@ -9,6 +9,7 @@ mod bio_auth;
 mod bridge_services;
 mod chameleon;
 mod cloud_sync;
+mod crash_guard;
 mod crypto_vault;
 mod drivers;
 mod font;
@@ -34,6 +35,7 @@ mod scanner;
 mod scheduler;
 mod screen_capture;
 mod selftest;
+mod sleep_state;
 mod snapshot_firewall;
 mod sound_themes;
 mod sys_console;
@@ -56,6 +58,7 @@ use bio_auth::HumanBioAuth;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use chameleon::ChameleonEngine;
 use cloud_sync::ProfileMigrationBridge;
+use crash_guard::KernelBlackBox;
 use crypto_vault::CryptoMemoryVault;
 use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
@@ -78,6 +81,7 @@ use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
 use screen_capture::FramebufferCapture;
 use selftest::KernelSelfTest;
+use sleep_state::SleepHibernationEngine;
 use snapshot_firewall::SecuritySnapshotEngine;
 use sound_themes::AcousticThemePlayer;
 use sys_console::SystemConsole;
@@ -148,6 +152,8 @@ fn main() -> Status {
     let mut macros = UserMacroEngine::new();
     let mut usb_mon = UsbHotplugMonitor::new();
     let mut gestures = GestureNavigationEngine::new();
+    let mut sleep_mgr = SleepHibernationEngine::new();
+    let mut blackbox = KernelBlackBox::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -187,8 +193,8 @@ fn main() -> Status {
 
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = if post.total_passed == 2 && bio_auth.is_owner_verified {
-        "HUMSYS V14.0 USB+GESTURES - [RMB] NEXT OS  [F12->X] USB SCAN"
+    let mut status = if post.total_passed == 2 && blackbox.fault_events_intercepted == 0 {
+        "HUMSYS V15.0 SLEEP+BLACKBOX - [F12->Z] SLEEP  [PLAY/WORK/LOCK]"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -263,7 +269,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [X]USB [J]MACRO [O]DISPLAY [H]BIO [N]NET [B]SCENE"
+                    "HOST [F12]: [Z]SLEEP [X]USB [J]MACRO [O]DISPLAY [H]BIO [N]NET"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -279,6 +285,10 @@ fn main() -> Status {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 AcousticThemePlayer::play_os_feedback(&beeper, target);
                 status = vswitch.route_packet(target);
+                redraw = true;
+            }
+            UserAction::ToggleHybridSleep => {
+                status = sleep_mgr.toggle_sleep();
                 redraw = true;
             }
             UserAction::ScanUsbHotplug => {
@@ -414,11 +424,11 @@ fn main() -> Status {
                             let _ = gamepad.sync_with_os(win_p);
                             beeper.emit_chime(1318);
                         }
-                        HumanIntent::ActivateWorkSpace => {
+                                                HumanIntent::ActivateWorkSpace => {
                             wm.mode = LayoutMode::SplitTrio;
                             clipboard.copy_from_phantom(win_p, b"WORK_SYNC");
                         }
-                                                HumanIntent::ActivateVaultLock => {
+                        HumanIntent::ActivateVaultLock => {
                             if !crypto_vault.is_sealed {
                                 let _ = crypto_vault.toggle_seal();
                             }
