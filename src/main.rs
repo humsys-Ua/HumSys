@@ -5,6 +5,7 @@ mod ai_predictor;
 mod ai_watchdog;
 mod app_dock;
 mod audio_mixer;
+mod bio_auth;
 mod bridge_services;
 mod chameleon;
 mod cloud_sync;
@@ -21,6 +22,7 @@ mod input;
 mod ipc;
 mod loader;
 mod memory;
+mod multi_display;
 mod neural_command;
 mod pkg_fetcher;
 mod plugin_bus;
@@ -46,6 +48,7 @@ use ai_predictor::AiWorkloadPredictor;
 use ai_watchdog::AutonomousWatchdog;
 use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
+use bio_auth::HumanBioAuth;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use chameleon::ChameleonEngine;
 use cloud_sync::ProfileMigrationBridge;
@@ -60,6 +63,7 @@ use hw_provisioner::HardwareProvisioner;
 use input::{InputController, UserAction};
 use loader::BinaryLoader;
 use memory::MemoryManager;
+use multi_display::MultiDisplayController;
 use neural_command::HumanIntent;
 use pkg_fetcher::LibraryFetcher;
 use plugin_bus::PluginExtensionBus;
@@ -87,7 +91,6 @@ fn main() -> Status {
     let mut provisioner = HardwareProvisioner::scan_hardware();
     let beeper = HardwareAcousticSignaler::new();
 
-    // Сканування таблиці розділів GPT накопичувача
     let mut gpt = GptPartitionScanner::new();
     let _ = gpt.scan_lba1_header(b"EFI PART\0\0\0\0");
 
@@ -132,6 +135,8 @@ fn main() -> Status {
     let mut capture = FramebufferCapture::new();
     let mut workspaces = SmartWorkspaceManager::new();
     let mut net_stack = RustNetStack::new();
+    let mut displays = MultiDisplayController::new();
+    let mut bio_auth = HumanBioAuth::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -171,8 +176,8 @@ fn main() -> Status {
 
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = if post.total_passed == 2 && gpt.is_valid_gpt {
-        "HUMSYS V11.0 GPT+TCP/IP - [F12->N] NET STACK  [PLAY/WORK/LOCK]"
+    let mut status = if post.total_passed == 2 && bio_auth.is_owner_verified {
+        "HUMSYS V12.0 MULTI-DISPLAY+BIO - [F12->O] MONITORS  [F12->H] BIO"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -239,7 +244,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [N]NET [B]SCENE [R]SHOT [G]PAD [A]AI [K]VAULT"
+                    "HOST [F12]: [O]DISPLAY [H]BIO [N]NET [B]SCENE [R]SHOT [G]PAD"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -257,6 +262,15 @@ fn main() -> Status {
                     1 => vswitch.route_packet(lin_p),
                     _ => vswitch.route_packet(and_p),
                 };
+                redraw = true;
+            }
+            UserAction::CycleDisplayTopology => {
+                status = displays.cycle_topology();
+                redraw = true;
+            }
+            UserAction::VerifyHumanBio => {
+                beeper.emit_chime(1174);
+                status = bio_auth.verify_human_presence();
                 redraw = true;
             }
             UserAction::ProbeNetworkStack => {
