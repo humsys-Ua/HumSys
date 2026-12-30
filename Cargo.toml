@@ -1,9 +1,9 @@
 [package]
 name = "hum_sys"
-version = "0.1.0"
+version = "1.5.0"
 edition = "2021"
 authors = ["humsys-Ua", "Orion AI Architect"]
-description = "Multi-personality microkernel OS with isolated driver phantoms"
+description = "Multi-personality UEFI microkernel OS written in Rust with isolated OS & driver phantoms"
 
 [dependencies]
 uefi = { version = "0.32.0", features = ["panic_handler", "logger"] }
