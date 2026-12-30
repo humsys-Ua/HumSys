@@ -26,8 +26,9 @@ pub enum UserAction {
     CaptureScreenshot,
     CycleWorkspace,
     ProbeNetworkStack,
-    CycleDisplayTopology, // F12 -> O (Перемкнути режим мульти-моніторів)
-    VerifyHumanBio,       // F12 -> H (Підтвердити біо-ідентичність власника)
+    CycleDisplayTopology,
+    VerifyHumanBio,
+    RunAutomationMacro, // F12 -> J (Запустити макрос автоматизації)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -95,6 +96,7 @@ impl InputController {
                             0x006E | 0x004E => UserAction::ProbeNetworkStack,
                             0x006F | 0x004F => UserAction::CycleDisplayTopology,
                             0x0068 | 0x0048 => UserAction::VerifyHumanBio,
+                            0x006A | 0x004A => UserAction::RunAutomationMacro,
                             _ => UserAction::None,
                         };
                     }
