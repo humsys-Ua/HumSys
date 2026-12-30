@@ -1,7 +1,8 @@
 #![allow(dead_code)]
 
-use uefi::boot;
+use uefi::boot::{self, SearchType};
 use uefi::proto::media::fs::SimpleFileSystem;
+use uefi::Identify;
 
 /// Драйвер гарячого виявлення USB-накопичувачів та периферії
 pub struct UsbHotplugMonitor {
@@ -15,9 +16,9 @@ impl UsbHotplugMonitor {
         }
     }
 
-    /// Сканує шину UEFI на наявність нових підключених накопичувачів/флешок
+    /// Сканує шину UEFI без виділення пам'яті в купі (чистий no_std)
     pub fn scan_bus(&mut self) -> &'static str {
-        if let Ok(handles) = boot::find_handles::<SimpleFileSystem>() {
+        if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&SimpleFileSystem::GUID)) {
             let count = handles.len();
             self.last_device_count = count;
             if count > 1 {
