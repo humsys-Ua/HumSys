@@ -20,7 +20,9 @@ pub enum UserAction {
     SyncPortableProfile,
     CycleKernelPlugin,
     ToggleTelemetryHud,
-    ToggleCryptoSeal, // F12 -> K (Запечатати/розпечатати крипто-сейф пісочниць)
+    ToggleCryptoSeal,
+    SyncGamepadBridge, // F12 -> G (Синхронізувати геймпад під активну ОС)
+    TriggerAiBoost,    // F12 -> A (Запустити предиктивне прискорення AI)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -81,6 +83,8 @@ impl InputController {
                             0x0065 | 0x0045 => UserAction::CycleKernelPlugin,
                             0x0074 | 0x0054 => UserAction::ToggleTelemetryHud,
                             0x006B | 0x004B => UserAction::ToggleCryptoSeal,
+                            0x0067 | 0x0047 => UserAction::SyncGamepadBridge,
+                            0x0061 | 0x0041 => UserAction::TriggerAiBoost,
                             _ => UserAction::None,
                         };
                     }
