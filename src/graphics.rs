@@ -2,6 +2,7 @@
 
 use crate::chameleon::ChameleonSkin;
 use crate::font::draw_text;
+use crate::rtc_clock::HardwareClock;
 use crate::scanner::PhantomTarget;
 use crate::telemetry_hud::TelemetryHud;
 use crate::ui_widgets::{draw_os_icon, draw_resource_bar};
@@ -48,13 +49,21 @@ impl Compositor {
             dims: (screen_w, screen_h),
         });
 
-        // 2. Верхня панель «Хамелеон»
+        // 2. Верхня панель «Хамелеон» + Апаратний годинник CMOS праворуч
         let _ = gop.blt(BltOp::VideoFill {
             color: skin.accent_color,
             dest: (0, 0),
             dims: (screen_w, 28),
         });
         draw_text(&mut gop, skin.header_banner, 16, 6, white, 2);
+
+        let (hh, mm) = HardwareClock::read_hh_mm();
+        let time_bytes = HardwareClock::format_time_buf(hh, mm);
+        if let Ok(time_str) = core::str::from_utf8(&time_bytes) {
+            if screen_w > 120 {
+                draw_text(&mut gop, time_str, screen_w - 105, 6, white, 2);
+            }
+        }
 
         // 3. Вікна Примар
         for win in windows {
@@ -96,7 +105,7 @@ impl Compositor {
             }
         }
 
-        // 4. Інженерний оверлей телеметрії (якщо увімкнено через F12 -> T)
+        // 4. Оверлей телеметрії HUD
         hud.render_overlay(&mut gop, screen_w, screen_h, cpu_temp, gpu_cap);
 
         // 5. Нижній рядок стану
