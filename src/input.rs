@@ -9,6 +9,7 @@ pub enum UserAction {
     SwitchWindow,   // Перемкнути фокус між Примарами (Tab або Стрілки)
     LaunchSelected, // Запустити системний виклик активної програми (Enter)
     CrossCopyPaste, // Передати дані через спільний буфер обміну між ОС (Клавіша C)
+    ToggleMute,     // Вимкнути/увімкнути звук активної Примари (Клавіша M)
     ExitSystem,     // Вихід із системи (Esc)
     None,           // Клавіш не натиснуто
 }
@@ -17,7 +18,6 @@ pub enum UserAction {
 pub struct InputController;
 
 impl InputController {
-    /// Перевіряє буфер клавіатури без блокування ядра
     pub fn poll_key() -> UserAction {
         let Ok(handle) = boot::get_handle_for_protocol::<Input>() else {
             return UserAction::None;
@@ -40,8 +40,9 @@ impl InputController {
                     } else if ch == 0x000D {
                         UserAction::LaunchSelected
                     } else if ch == 0x0063 || ch == 0x0043 {
-                        // Клавіша 'c' або 'C'
                         UserAction::CrossCopyPaste
+                    } else if ch == 0x006D || ch == 0x004D {
+                        UserAction::ToggleMute
                     } else {
                         UserAction::None
                     }
