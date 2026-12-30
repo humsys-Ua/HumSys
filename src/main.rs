@@ -1,10 +1,12 @@
 #![no_std]
 #![no_main]
 
+mod ai_watchdog;
 mod app_dock;
 mod audio_mixer;
 mod bridge_services;
 mod chameleon;
+mod cloud_sync;
 mod drivers;
 mod font;
 mod fs;
@@ -28,10 +30,12 @@ mod vfs_bridge;
 mod vm_executor;
 mod window_manager;
 
+use ai_watchdog::AutonomousWatchdog;
 use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use chameleon::ChameleonEngine;
+use cloud_sync::ProfileMigrationBridge;
 use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
 use graphics::Compositor;
@@ -90,6 +94,8 @@ fn main() -> Status {
     let mut dock = UnifiedAppDock::new();
     let mut wm = DynamicWindowManager::new();
     let vfs = UnifiedVfsBridge::new();
+    let mut watchdog = AutonomousWatchdog::new();
+    let mut migration = ProfileMigrationBridge::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -127,12 +133,17 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 {
-        "HUMSYS V4.0 WM+VFS - [F12->W] MAXIMIZE  [F12->V] VFS PATH"
+        "HUMSYS V5.0 AUTOPILOT - [F12->W] MAX  [F12->U] SYNC PROFILE"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
     loop {
         let _ = cpu.schedule_tick();
+        if let Some(opt_msg) = watchdog.pulse() {
+            status = opt_msg;
+            redraw = true;
+        }
+
         let (wins, and_rect) = wm.compute_windows(active, win_p, lin_p, and_p);
 
         if let Some(ev) = touch.poll_touch(800, 600) {
@@ -181,7 +192,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [W]LAYOUT [V]VFS [D]LIBS [L]DOCK [I]DRV [S]SNAP"
+                    "HOST [F12]: [W]LAYOUT [U]SYNC [V]VFS [D]LIBS [L]DOCK [I]DRV"
                 } else {
                     "CONSOLE MODE: TYPE HELP / STATUS / INFO / SAVE"
                 };
@@ -208,6 +219,10 @@ fn main() -> Status {
             UserAction::InspectVfsPath => {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 status = vfs.resolve_virtual_path(target);
+                redraw = true;
+            }
+            UserAction::SyncPortableProfile => {
+                status = migration.pack_portable_state();
                 redraw = true;
             }
             UserAction::FetchLibraries => {
