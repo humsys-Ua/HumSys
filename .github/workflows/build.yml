@@ -25,6 +25,5 @@ jobs:
       - name: Збереження готового образу ядра (Artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: HumSys-UEFI-Kernel-v0.1
+          name: HumSys-UEFI-Kernel-v1.5.0
           path: target/x86_64-unknown-uefi/release/hum_sys.efi
-
