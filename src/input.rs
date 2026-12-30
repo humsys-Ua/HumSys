@@ -21,8 +21,10 @@ pub enum UserAction {
     CycleKernelPlugin,
     ToggleTelemetryHud,
     ToggleCryptoSeal,
-    SyncGamepadBridge, // F12 -> G (Синхронізувати геймпад під активну ОС)
-    TriggerAiBoost,    // F12 -> A (Запустити предиктивне прискорення AI)
+    SyncGamepadBridge,
+    TriggerAiBoost,
+    CaptureScreenshot, // F12 -> R (Зробити скріншот екрана у VFS)
+    CycleWorkspace,    // F12 -> B (Перемкнути робочу сцену)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -85,6 +87,8 @@ impl InputController {
                             0x006B | 0x004B => UserAction::ToggleCryptoSeal,
                             0x0067 | 0x0047 => UserAction::SyncGamepadBridge,
                             0x0061 | 0x0041 => UserAction::TriggerAiBoost,
+                            0x0072 | 0x0052 => UserAction::CaptureScreenshot,
+                            0x0062 | 0x0042 => UserAction::CycleWorkspace,
                             _ => UserAction::None,
                         };
                     }
