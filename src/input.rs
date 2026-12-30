@@ -17,7 +17,9 @@ pub enum UserAction {
     CycleDockApp,
     ToggleWindowLayout,
     InspectVfsPath,
-    SyncPortableProfile, // F12 -> U (Запакувати переносимий профіль середовища)
+    SyncPortableProfile,
+    CycleKernelPlugin,  // F12 -> E (Перемкнути плагін ядра)
+    ToggleTelemetryHud, // F12 -> T (Показати/сховати інженерну телеметрію)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -75,6 +77,8 @@ impl InputController {
                             0x0077 | 0x0057 => UserAction::ToggleWindowLayout,
                             0x0076 | 0x0056 => UserAction::InspectVfsPath,
                             0x0075 | 0x0055 => UserAction::SyncPortableProfile,
+                            0x0065 | 0x0045 => UserAction::CycleKernelPlugin,
+                            0x0074 | 0x0054 => UserAction::ToggleTelemetryHud,
                             _ => UserAction::None,
                         };
                     }
