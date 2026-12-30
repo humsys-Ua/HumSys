@@ -17,11 +17,18 @@ pub enum LinuxSyscall {
     DrmPageFlip { crtc_id: u32, width: u16, height: u16 },
 }
 
+/// Системні виклики, які генерують додатки Android (ART / InputReader)
+#[derive(Debug, Clone, Copy)]
+pub enum AndroidSyscall {
+    InjectTouchDown { local_x: u16, local_y: u16 },
+    InjectTouchSwipe { local_x: u16, local_y: u16 },
+    InjectTouchUp { local_x: u16, local_y: u16 },
+}
+
 /// Модуль перекладу системних викликів різних ОС у єдиний протокол Rust
 pub struct SyscallTranslator;
 
 impl SyscallTranslator {
-    /// Перехоплює запит від програми Windows і перекладає його для Rust-ядра
     pub fn handle_windows_call(call: WindowsSyscall) -> &'static str {
         let ipc_msg = match call {
             WindowsSyscall::NtWriteFile { handle, length } => IpcMessage {
@@ -40,7 +47,7 @@ impl SyscallTranslator {
             } => IpcMessage {
                 source_phantom: PhantomTarget::WindowsPE,
                 route: RouteMode::TurboTunnel {
-                    gpu_quota_percent: 80,
+                    gpu_quota_percent: 70,
                 },
                 command: HardwareCommand::GpuRenderFrame {
                     buffer_id: swapchain_id,
@@ -53,7 +60,6 @@ impl SyscallTranslator {
         RustOrchestrator::dispatch(ipc_msg)
     }
 
-    /// Перехоплює запит від програми Linux і перекладає його для Rust-ядра
     pub fn handle_linux_call(call: LinuxSyscall) -> &'static str {
         let ipc_msg = match call {
             LinuxSyscall::SysWrite { fd, count } => IpcMessage {
@@ -72,12 +78,30 @@ impl SyscallTranslator {
             } => IpcMessage {
                 source_phantom: PhantomTarget::LinuxELF,
                 route: RouteMode::TurboTunnel {
-                    gpu_quota_percent: 20, // Залишок 20% GPU для паралельної роботи Linux
+                    gpu_quota_percent: 15,
                 },
                 command: HardwareCommand::GpuRenderFrame {
                     buffer_id: crtc_id,
                     width,
                     height,
+                },
+            },
+        };
+
+        RustOrchestrator::dispatch(ipc_msg)
+    }
+
+    pub fn handle_android_call(call: AndroidSyscall) -> &'static str {
+        let ipc_msg = match call {
+            AndroidSyscall::InjectTouchDown { local_x, local_y }
+            | AndroidSyscall::InjectTouchSwipe { local_x, local_y }
+            | AndroidSyscall::InjectTouchUp { local_x, local_y } => IpcMessage {
+                source_phantom: PhantomTarget::AndroidDEX,
+                route: RouteMode::SafeRustBus,
+                command: HardwareCommand::GpuRenderFrame {
+                    buffer_id: 3,
+                    width: local_x,
+                    height: local_y,
                 },
             },
         };
