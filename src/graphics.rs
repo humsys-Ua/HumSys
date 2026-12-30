@@ -1,11 +1,11 @@
 #![allow(dead_code)]
 
+use crate::chameleon::ChameleonSkin;
 use crate::font::draw_text;
 use crate::scanner::PhantomTarget;
 use uefi::boot;
 use uefi::proto::console::gop::{BltOp, BltPixel, BltRegion, GraphicsOutput};
 
-/// Опис вікна конкретної Примари на спільному робочому столі HumSys
 #[derive(Debug, Clone, Copy)]
 pub struct PhantomWindow {
     pub owner: PhantomTarget,
@@ -17,15 +17,14 @@ pub struct PhantomWindow {
     pub border_color: BltPixel,
 }
 
-/// Графічний композитор ядра, який керує фізичним екраном через UEFI GOP
 pub struct Compositor;
 
 impl Compositor {
-    /// Малює робочий стіл, вікна всіх Примар, рядок стану та вказівник миші
     pub fn render_desktop(
         windows: &[PhantomWindow],
         status_line: &str,
         cursor: (usize, usize),
+        skin: ChameleonSkin,
     ) -> Result<(usize, usize), &'static str> {
         let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>()
             .map_err(|_| "Не знайдено графічний адаптер UEFI GOP")?;
@@ -36,24 +35,22 @@ impl Compositor {
         let (screen_w, screen_h) = gop.current_mode_info().resolution();
         let white = BltPixel::new(248, 250, 252);
 
-        // 1. Фон робочого столу HumSys
-        let bg_color = BltPixel::new(15, 23, 42);
+        // 1. Фон робочого столу
         let _ = gop.blt(BltOp::VideoFill {
-            color: bg_color,
+            color: BltPixel::new(15, 23, 42),
             dest: (0, 0),
             dims: (screen_w, screen_h),
         });
 
-        // 2. Верхня панель диспетчера ядра
-        let bar_color = BltPixel::new(249, 115, 22);
+        // 2. Верхня панель «Хамелеон» — змінює колір і заголовок під активну ОС!
         let _ = gop.blt(BltOp::VideoFill {
-            color: bar_color,
+            color: skin.accent_color,
             dest: (0, 0),
             dims: (screen_w, 28),
         });
-        draw_text(&mut gop, "HUMSYS OS V1.0 - WIN + LINUX + ANDROID", 16, 6, white, 2);
+        draw_text(&mut gop, skin.header_banner, 16, 6, white, 2);
 
-        // 3. Вікна кожної активної Примари
+        // 3. Вікна Примар
         for win in windows {
             if win.x + win.width <= screen_w && win.y + win.height <= screen_h {
                 let _ = gop.blt(BltOp::VideoFill {
@@ -65,9 +62,8 @@ impl Compositor {
                 draw_text(&mut gop, win.title, win.x + 10, win.y + 6, white, 2);
 
                 if win.width > 8 && win.height > 32 {
-                    let inner_bg = BltPixel::new(30, 41, 59);
                     let _ = gop.blt(BltOp::VideoFill {
-                        color: inner_bg,
+                        color: BltPixel::new(30, 41, 59),
                         dest: (win.x + 4, win.y + 28),
                         dims: (win.width - 8, win.height - 32),
                     });
@@ -85,19 +81,18 @@ impl Compositor {
 
         // 4. Нижній рядок стану
         if screen_h > 36 {
-            let status_bg = BltPixel::new(30, 41, 59);
             let _ = gop.blt(BltOp::VideoFill {
-                color: status_bg,
+                color: BltPixel::new(30, 41, 59),
                 dest: (0, screen_h - 32),
                 dims: (screen_w, 32),
             });
             draw_text(&mut gop, status_line, 16, screen_h - 24, white, 2);
         }
 
-        // 5. Малюємо курсор миші / віртуального пальця поверх усіх вікон
+        // 5. Курсор миші
         if cursor.0 + 10 < screen_w && cursor.1 + 10 < screen_h {
             let _ = gop.blt(BltOp::VideoFill {
-                color: BltPixel::new(250, 204, 21), // Яскраво-жовтий вказівник
+                color: BltPixel::new(250, 204, 21),
                 dest: cursor,
                 dims: (10, 10),
             });
