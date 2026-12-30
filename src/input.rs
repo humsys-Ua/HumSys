@@ -10,6 +10,7 @@ pub enum UserAction {
     CrossCopyPaste,
     ToggleMute,
     CyclePowerMode,
+    SaveSnapshot,
     ExitSystem,
     None,
 }
@@ -38,6 +39,7 @@ impl InputController {
                         0x0063 | 0x0043 => UserAction::CrossCopyPaste,
                         0x006D | 0x004D => UserAction::ToggleMute,
                         0x0070 | 0x0050 => UserAction::CyclePowerMode,
+                        0x0073 | 0x0053 => UserAction::SaveSnapshot,
                         _ => UserAction::None,
                     }
                 }
