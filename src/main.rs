@@ -1,11 +1,13 @@
 #![no_std]
 #![no_main]
 
+mod drivers;
 mod graphics;
 mod ipc;
 mod memory;
 mod scanner;
 
+use drivers::{DeviceCategory, DriverPhantomRegistry};
 use graphics::{Compositor, PhantomWindow};
 use ipc::{HardwareCommand, IpcMessage, RouteMode, RustOrchestrator};
 use log::info;
@@ -20,12 +22,13 @@ fn main() -> Status {
     uefi::helpers::init().expect("Помилка ініціалізації UEFI сервісів");
 
     info!("==================================================");
-    info!("   HumSys Microkernel v0.3.0 запущено!            ");
-    info!("   Графічний композитор + Примари ОС активні      ");
+    info!("   HumSys Microkernel v0.4.0 запущено!            ");
+    info!("   Driver Phantoms + Self-Healing Core активні    ");
     info!("==================================================");
 
-    // 2. Ініціалізація ізольованої пам'яті (старт з 16 МБ)
+    // 2. Ініціалізація пам'яті та реєстру примар драйверів
     let mut mem_manager = MemoryManager::new(0x0100_0000);
+    let mut driver_registry = DriverPhantomRegistry::new();
 
     let win_phantom = MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00]);
     let lin_phantom = MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46]);
@@ -37,7 +40,22 @@ fn main() -> Status {
         .allocate_sandbox(lin_phantom, 128, false)
         .expect("Помилка виділення пам'яті для Linux");
 
-    // 3. Перевірка шини Rust IPC та квотованого Швидкісного тунелю
+    // 3. Монтування драйверів різних ОС у герметичні Примари
+    let gpu_slot = driver_registry
+        .mount_driver("nvlddmkm.sys (Windows GPU)", win_phantom, DeviceCategory::GpuGraphics, win_mem.id)
+        .expect("Помилка монтування GPU драйвера");
+
+    let _wifi_slot = driver_registry
+        .mount_driver("iwlwifi.ko (Linux Wi-Fi)", lin_phantom, DeviceCategory::NetworkWifi, lin_mem.id)
+        .expect("Помилка монтування Wi-Fi драйвера");
+
+    info!("[Drivers] Змонтовано примари драйверів Windows GPU та Linux Wi-Fi.");
+
+    // 4. Перевірка механізму самолікування (імітація збою драйвера відеокарти)
+    let recovery_status = driver_registry.recover_driver(gpu_slot);
+    info!("[Self-Heal] {}", recovery_status);
+
+    // 5. Запуск Швидкісного тунелю через шину Rust IPC
     let game_msg = IpcMessage {
         source_phantom: win_phantom,
         route: RouteMode::TurboTunnel { gpu_quota_percent: 80 },
@@ -49,9 +67,8 @@ fn main() -> Status {
     };
     let _ = RustOrchestrator::dispatch(game_msg);
 
-    // 4. Формуємо два вікна різних ОС на спільному робочому столі HumSys
+    // 6. Відмальовування робочого столу HumSys
     let desktop_windows = [
-        // Вікно Windows Phantom (синя рамка)
         PhantomWindow {
             owner: win_phantom,
             x: 40,
@@ -60,7 +77,6 @@ fn main() -> Status {
             height: 260,
             border_color: BltPixel::new(59, 130, 246),
         },
-        // Вікно Linux Phantom (фіолетова рамка)
         PhantomWindow {
             owner: lin_phantom,
             x: 410,
@@ -71,13 +87,10 @@ fn main() -> Status {
         },
     ];
 
-    if win_mem.is_active && lin_mem.is_active {
-        if let Ok((w, h)) = Compositor::render_desktop(&desktop_windows) {
-            info!("[Graphics] Робочий стіл HumSys відмальовано ({}x{})", w, h);
-        }
+    if let Ok((w, h)) = Compositor::render_desktop(&desktop_windows) {
+        info!("[Graphics] Робочий стіл HumSys активний ({}x{})", w, h);
     }
 
     boot::stall(10_000_000);
     Status::SUCCESS
 }
-
