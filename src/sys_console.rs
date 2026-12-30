@@ -2,11 +2,13 @@
 
 use crate::neural_command::{HumanIntent, NeuralIntentParser};
 use crate::power_thermal::PowerProfile;
+use crate::welcome_tour::HumanWelcomeAssistant;
 
 pub struct SystemConsole {
     cmd_buffer: [u8; 32],
     cmd_len: usize,
     pub is_config_saved: bool,
+    tip_counter: usize,
 }
 
 impl SystemConsole {
@@ -15,6 +17,7 @@ impl SystemConsole {
             cmd_buffer: [0u8; 32],
             cmd_len: 0,
             is_config_saved: false,
+            tip_counter: 1,
         }
     }
 
@@ -35,7 +38,6 @@ impl SystemConsole {
         core::str::from_utf8(&self.cmd_buffer[..self.cmd_len]).unwrap_or("")
     }
 
-    /// Виконує команду або комплексний людський намір (PLAY, WORK, LOCK)
     pub fn execute_if_not_empty(&mut self, profile: PowerProfile) -> Option<(&'static str, HumanIntent)> {
         if self.cmd_len == 0 {
             return None;
@@ -49,9 +51,14 @@ impl SystemConsole {
             HumanIntent::ActivateWorkSpace => "INTENT [WORK]: 3-OS STUDIO + VFS + CLIPBOARD SYNC",
             HumanIntent::ActivateVaultLock => "INTENT [LOCK]: CRYPTO VAULT SEALED + SNAPSHOT OK",
             HumanIntent::None => match cmd {
-                "HELP" => "CMDS: PLAY | WORK | LOCK | STATUS | INFO | SAVE | CLEAN",
-                "STATUS" => "ALL 3 PHANTOMS ONLINE (WIN+LIN+AND) | 36 MODS OK",
-                "INFO" => "HUMSYS V10.0 QUANTUM CHAMELEON MICROKERNEL",
+                "HELP" => "CMDS: PLAY | WORK | LOCK | TOUR | STATUS | INFO | SAVE",
+                "TOUR" | "TIP" => {
+                    let tip = HumanWelcomeAssistant::get_quick_tip(self.tip_counter);
+                    self.tip_counter += 1;
+                    tip
+                }
+                "STATUS" => "ALL 3 PHANTOMS ONLINE (WIN+LIN+AND) | 55 MODS OK",
+                "INFO" => "HUMSYS V20.0 SOVEREIGN CHAMELEON MICROKERNEL",
                 "SAVE" => {
                     self.is_config_saved = true;
                     match profile {
@@ -61,7 +68,7 @@ impl SystemConsole {
                     }
                 }
                 "CLEAN" => "MEMORY SANDBOXES & CACHE OPTIMIZED",
-                _ => "UNKNOWN CMD (TRY: PLAY, WORK, LOCK, HELP, STATUS)",
+                _ => "UNKNOWN CMD (TRY: PLAY, WORK, LOCK, TOUR, HELP)",
             },
         };
 
