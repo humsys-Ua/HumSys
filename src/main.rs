@@ -21,6 +21,7 @@ mod hw_provisioner;
 mod input;
 mod ipc;
 mod loader;
+mod macro_engine;
 mod memory;
 mod multi_display;
 mod neural_command;
@@ -33,6 +34,7 @@ mod scheduler;
 mod screen_capture;
 mod selftest;
 mod snapshot_firewall;
+mod sound_themes;
 mod sys_console;
 mod syscalls;
 mod tcp_stack;
@@ -62,6 +64,7 @@ use hardware_beep::HardwareAcousticSignaler;
 use hw_provisioner::HardwareProvisioner;
 use input::{InputController, UserAction};
 use loader::BinaryLoader;
+use macro_engine::{AutomationMacro, UserMacroEngine};
 use memory::MemoryManager;
 use multi_display::MultiDisplayController;
 use neural_command::HumanIntent;
@@ -73,6 +76,7 @@ use scheduler::{TaskPriority, TaskScheduler};
 use screen_capture::FramebufferCapture;
 use selftest::KernelSelfTest;
 use snapshot_firewall::SecuritySnapshotEngine;
+use sound_themes::AcousticThemePlayer;
 use sys_console::SystemConsole;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use tcp_stack::RustNetStack;
@@ -137,6 +141,7 @@ fn main() -> Status {
     let mut net_stack = RustNetStack::new();
     let mut displays = MultiDisplayController::new();
     let mut bio_auth = HumanBioAuth::new();
+    let mut macros = UserMacroEngine::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -166,7 +171,7 @@ fn main() -> Status {
 
     let post = KernelSelfTest::run_boot_post(&mem, &vault, win_m.id, lin_m.base_addr);
     if post.total_passed == 2 {
-        beeper.emit_chime(880);
+        AcousticThemePlayer::play_boot_melody(&beeper);
     }
 
     let mut console = SystemConsole::new();
@@ -177,7 +182,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 && bio_auth.is_owner_verified {
-        "HUMSYS V12.0 MULTI-DISPLAY+BIO - [F12->O] MONITORS  [F12->H] BIO"
+        "HUMSYS V13.0 SOUND+MACROS - [F12->J] MACRO  [PLAY/WORK/LOCK]"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -244,7 +249,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [O]DISPLAY [H]BIO [N]NET [B]SCENE [R]SHOT [G]PAD"
+                    "HOST [F12]: [J]MACRO [O]DISPLAY [H]BIO [N]NET [B]SCENE [R]SHOT"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -257,11 +262,29 @@ fn main() -> Status {
             UserAction::SwitchWindow => {
                 console.clear();
                 active = (active + 1) % 3;
-                status = match active {
-                    0 => vswitch.route_packet(win_p),
-                    1 => vswitch.route_packet(lin_p),
-                    _ => vswitch.route_packet(and_p),
-                };
+                let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
+                AcousticThemePlayer::play_os_feedback(&beeper, target);
+                status = vswitch.route_packet(target);
+                redraw = true;
+            }
+            UserAction::RunAutomationMacro => {
+                status = macros.trigger_next_macro();
+                match macros.active_macro {
+                    AutomationMacro::StreamAndPlay => {
+                        active = 0;
+                        wm.mode = LayoutMode::FocusTheater;
+                        let _ = capture.capture_frame();
+                    }
+                    AutomationMacro::DeepFocusCoding => {
+                        active = 1;
+                        wm.mode = LayoutMode::FocusTheater;
+                        let _ = mixer.toggle_mute(win_p);
+                    }
+                    AutomationMacro::MorningBriefing => {
+                        hud.is_visible = true;
+                        let _ = migration.pack_portable_state();
+                    }
+                }
                 redraw = true;
             }
             UserAction::CycleDisplayTopology => {
