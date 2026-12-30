@@ -21,10 +21,11 @@ pub struct PhantomWindow {
 pub struct Compositor;
 
 impl Compositor {
-    /// Малює робочий стіл, вікна Примар із заголовками та рядок стану ядра
+    /// Малює робочий стіл, вікна всіх Примар, рядок стану та вказівник миші
     pub fn render_desktop(
         windows: &[PhantomWindow],
         status_line: &str,
+        cursor: (usize, usize),
     ) -> Result<(usize, usize), &'static str> {
         let gop_handle = boot::get_handle_for_protocol::<GraphicsOutput>()
             .map_err(|_| "Не знайдено графічний адаптер UEFI GOP")?;
@@ -43,29 +44,26 @@ impl Compositor {
             dims: (screen_w, screen_h),
         });
 
-        // 2. Верхня панель диспетчера ядра з назвою ОС
+        // 2. Верхня панель диспетчера ядра
         let bar_color = BltPixel::new(249, 115, 22);
         let _ = gop.blt(BltOp::VideoFill {
             color: bar_color,
             dest: (0, 0),
             dims: (screen_w, 28),
         });
-        draw_text(&mut gop, "HUMSYS OS V0.8 - RUST MICROKERNEL", 16, 6, white, 2);
+        draw_text(&mut gop, "HUMSYS OS V1.0 - WIN + LINUX + ANDROID", 16, 6, white, 2);
 
-        // 3. Вікна кожної активної Примари із текстовими заголовками
+        // 3. Вікна кожної активної Примари
         for win in windows {
             if win.x + win.width <= screen_w && win.y + win.height <= screen_h {
-                // Рамка та шапка вікна
                 let _ = gop.blt(BltOp::VideoFill {
                     color: win.border_color,
                     dest: (win.x, win.y),
                     dims: (win.width, win.height),
                 });
 
-                // Заголовок Примари у шапці вікна
                 draw_text(&mut gop, win.title, win.x + 10, win.y + 6, white, 2);
 
-                // Внутрішня робоча область вікна
                 if win.width > 8 && win.height > 32 {
                     let inner_bg = BltPixel::new(30, 41, 59);
                     let _ = gop.blt(BltOp::VideoFill {
@@ -75,16 +73,17 @@ impl Compositor {
                     });
 
                     let info_label = match win.owner {
-                        PhantomTarget::WindowsPE => "DIRECTX TURBO TUNNEL: 80% GPU",
-                        PhantomTarget::LinuxELF => "POSIX SAFE BUS: 20% GPU",
+                        PhantomTarget::WindowsPE => "DIRECTX TURBO: 70% GPU",
+                        PhantomTarget::LinuxELF => "POSIX SAFE BUS: 15% GPU",
+                        PhantomTarget::AndroidDEX => "TOUCH BRIDGE: LMB = FINGER",
                         _ => "SANDBOX READY",
                     };
-                    draw_text(&mut gop, info_label, win.x + 14, win.y + 44, white, 1);
+                    draw_text(&mut gop, info_label, win.x + 10, win.y + 44, white, 1);
                 }
             }
         }
 
-        // 4. Нижній рядок стану (Status Bar)
+        // 4. Нижній рядок стану
         if screen_h > 36 {
             let status_bg = BltPixel::new(30, 41, 59);
             let _ = gop.blt(BltOp::VideoFill {
@@ -93,6 +92,15 @@ impl Compositor {
                 dims: (screen_w, 32),
             });
             draw_text(&mut gop, status_line, 16, screen_h - 24, white, 2);
+        }
+
+        // 5. Малюємо курсор миші / віртуального пальця поверх усіх вікон
+        if cursor.0 + 10 < screen_w && cursor.1 + 10 < screen_h {
+            let _ = gop.blt(BltOp::VideoFill {
+                color: BltPixel::new(250, 204, 21), // Яскраво-жовтий вказівник
+                dest: cursor,
+                dims: (10, 10),
+            });
         }
 
         let _ = gop.blt(BltOp::BufferToVideo {
