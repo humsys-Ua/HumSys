@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod app_dock;
 mod audio_mixer;
 mod bridge_services;
 mod drivers;
@@ -12,6 +13,7 @@ mod input;
 mod ipc;
 mod loader;
 mod memory;
+mod pkg_fetcher;
 mod power_thermal;
 mod scanner;
 mod scheduler;
@@ -19,6 +21,7 @@ mod snapshot_firewall;
 mod syscalls;
 mod touch_bridge;
 
+use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use drivers::DriverPhantomRegistry;
@@ -28,6 +31,7 @@ use hw_provisioner::HardwareProvisioner;
 use input::{InputController, UserAction};
 use loader::BinaryLoader;
 use memory::MemoryManager;
+use pkg_fetcher::LibraryFetcher;
 use power_thermal::PowerThermalController;
 use scanner::{MagicScanner, PhantomTarget};
 use scheduler::{TaskPriority, TaskScheduler};
@@ -66,6 +70,14 @@ fn main() -> Status {
 
     let _ = provisioner.install_all_drivers(&mut drv, win_m.id, lin_m.id, and_m.id);
 
+    // Ініціалізація менеджера бібліотек «Тільки завантаж» та Лаунчера (v1.7)
+    let mut fetcher = LibraryFetcher::new();
+    let _ = fetcher.fetch_for_phantom(win_p);
+    let _ = fetcher.fetch_for_phantom(lin_p);
+    let _ = fetcher.fetch_for_phantom(and_p);
+
+    let mut dock = UnifiedAppDock::new();
+
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
     let _ = cpu.spawn_task(win_p, TaskPriority::GamingTurbo);
@@ -94,7 +106,7 @@ fn main() -> Status {
 
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "TYPING SAFE MODE - [F12] HOST CMD  [ARROWS] WIN  [LMB] TOUCH";
+    let mut status = "HUMSYS READY - [F12] CMD (D:LIBS L:DOCK I:DRV) [ARROWS] WIN";
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -140,9 +152,9 @@ fn main() -> Status {
         match input_ctrl.poll_key() {
             UserAction::ToggleSystemOverlay => {
                 status = if input_ctrl.system_command_mode {
-                    "HOST KEY [F12] ACTIVE: PRESS [S] [I] [P] [M] OR [C]"
+                    "HOST [F12]: [D]LIBS [L]DOCK [I]DRV [S]SNAP [P]PWR [M]MUTE [C]SYNC"
                 } else {
-                    "RETURNED TO SAFE APP TYPING MODE"
+                    "SAFE APP TYPING MODE ACTIVE"
                 };
                 redraw = true;
             }
@@ -157,6 +169,16 @@ fn main() -> Status {
                     1 => vswitch.route_packet(lin_p),
                     _ => vswitch.route_packet(and_p),
                 };
+                redraw = true;
+            }
+            UserAction::FetchLibraries => {
+                let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
+                status = fetcher.fetch_for_phantom(target);
+                redraw = true;
+            }
+            UserAction::CycleDockApp => {
+                status = dock.cycle_app();
+                active = dock.selected_idx;
                 redraw = true;
             }
             UserAction::InstallDrivers => {
