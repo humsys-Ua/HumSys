@@ -25,7 +25,9 @@ pub enum UserAction {
     TriggerAiBoost,
     CaptureScreenshot,
     CycleWorkspace,
-    ProbeNetworkStack, // F12 -> N (Діагностика мережевого стеку TCP/IP)
+    ProbeNetworkStack,
+    CycleDisplayTopology, // F12 -> O (Перемкнути режим мульти-моніторів)
+    VerifyHumanBio,       // F12 -> H (Підтвердити біо-ідентичність власника)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -91,6 +93,8 @@ impl InputController {
                             0x0072 | 0x0052 => UserAction::CaptureScreenshot,
                             0x0062 | 0x0042 => UserAction::CycleWorkspace,
                             0x006E | 0x004E => UserAction::ProbeNetworkStack,
+                            0x006F | 0x004F => UserAction::CycleDisplayTopology,
+                            0x0068 | 0x0048 => UserAction::VerifyHumanBio,
                             _ => UserAction::None,
                         };
                     }
