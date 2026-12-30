@@ -1,6 +1,7 @@
 #![no_std]
 #![no_main]
 
+mod bridge_services;
 mod drivers;
 mod font;
 mod fs;
@@ -14,6 +15,7 @@ mod scheduler;
 mod syscalls;
 mod touch_bridge;
 
+use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use drivers::{DeviceCategory, DriverPhantomRegistry};
 use fs::StorageScanner;
 use graphics::{Compositor, PhantomWindow};
@@ -62,10 +64,17 @@ fn main() -> Status {
     let _ = cpu.spawn_task(lin_p, TaskPriority::StandardApp);
     let _ = cpu.spawn_task(and_p, TaskPriority::StandardApp);
 
+    // Ініціалізація віртуального мережевого комутатора та спільного буфера обміну (v1.1)
+    let mut vswitch = VirtualNetSwitch::new();
+    let _ = vswitch.attach_phantom(win_p, NetTrafficClass::LowLatencyGaming);
+    let _ = vswitch.attach_phantom(lin_p, NetTrafficClass::BulkDownload);
+    let _ = vswitch.attach_phantom(and_p, NetTrafficClass::InteractiveWeb);
+
+    let mut clipboard = CrossOsClipboard::new();
     let mut touch = MouseToTouchBridge::new(560, 150);
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "V1.0 READY - [TAB] WINDOW  [LMB ANDROID] TOUCH/SWIPE";
+    let mut status = "V1.1 NET+CLIPBOARD - [TAB] WIN [C] SYNC [LMB] TOUCH";
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -111,7 +120,20 @@ fn main() -> Status {
         match InputController::poll_key() {
             UserAction::SwitchWindow => {
                 active = (active + 1) % 3;
-                status = match active { 0 => "FOCUS: WINDOWS PE", 1 => "FOCUS: LINUX ELF", _ => "FOCUS: ANDROID DEX (TOUCH)" };
+                status = match active {
+                    0 => vswitch.route_packet(win_p),
+                    1 => vswitch.route_packet(lin_p),
+                    _ => vswitch.route_packet(and_p),
+                };
+                redraw = true;
+            }
+            UserAction::CrossCopyPaste => {
+                let src = match active { 0 => win_p, 1 => lin_p, _ => and_p };
+                clipboard.copy_from_phantom(src, b"HUMSYS_SHARED_TOKEN");
+                let (data, _) = clipboard.paste_to_phantom();
+                if !data.is_empty() {
+                    status = "CLIPBOARD: DATA SYNCED ACROSS ALL OS PHANTOMS";
+                }
                 redraw = true;
             }
             UserAction::LaunchSelected => {
