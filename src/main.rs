@@ -14,11 +14,13 @@ mod font;
 mod fs;
 mod gamepad_bridge;
 mod graphics;
+mod hardware_beep;
 mod hw_provisioner;
 mod input;
 mod ipc;
 mod loader;
 mod memory;
+mod neural_command;
 mod pkg_fetcher;
 mod plugin_bus;
 mod power_thermal;
@@ -50,10 +52,12 @@ use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
 use gamepad_bridge::UniversalGamepadBridge;
 use graphics::Compositor;
+use hardware_beep::HardwareAcousticSignaler;
 use hw_provisioner::HardwareProvisioner;
 use input::{InputController, UserAction};
 use loader::BinaryLoader;
 use memory::MemoryManager;
+use neural_command::HumanIntent;
 use pkg_fetcher::LibraryFetcher;
 use plugin_bus::PluginExtensionBus;
 use power_thermal::PowerThermalController;
@@ -77,6 +81,7 @@ fn main() -> Status {
     uefi::helpers::init().expect("UEFI init failed");
 
     let mut provisioner = HardwareProvisioner::scan_hardware();
+    let beeper = HardwareAcousticSignaler::new();
 
     let win_p = match StorageScanner::probe_file_on_disk(cstr16!("game.exe")) {
         PhantomTarget::Unknown => MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00]),
@@ -146,6 +151,9 @@ fn main() -> Status {
     let _ = vault.inspect_policy(win_p, true);
 
     let post = KernelSelfTest::run_boot_post(&mem, &vault, win_m.id, lin_m.base_addr);
+    if post.total_passed == 2 {
+        beeper.emit_chime(880); // Акустичний сигнал успішного завантаження POST OK
+    }
 
     let mut console = SystemConsole::new();
     let mut clipboard = CrossOsClipboard::new();
@@ -155,7 +163,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 {
-        "HUMSYS V9.0 SCENES+CAPTURE - [F12->B] SCENE  [F12->R] SHOT"
+        "HUMSYS V10.0 QUANTUM CORE - TYPE 'PLAY' / 'WORK' / 'LOCK' + ENTER"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -224,7 +232,7 @@ fn main() -> Status {
                 status = if input_ctrl.system_command_mode {
                     "HOST [F12]: [B]SCENE [R]CAPTURE [G]PAD [A]AI [K]VAULT [T]HUD"
                 } else {
-                    "CONSOLE MODE: TYPE HELP / STATUS / INFO / SAVE"
+                    "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
                 redraw = true;
             }
@@ -243,6 +251,7 @@ fn main() -> Status {
                 redraw = true;
             }
             UserAction::CaptureScreenshot => {
+                beeper.emit_chime(1046);
                 status = capture.capture_frame();
                 redraw = true;
             }
@@ -328,8 +337,26 @@ fn main() -> Status {
                 redraw = true;
             }
             UserAction::LaunchSelected => {
-                if let Some(cmd_out) = console.execute_if_not_empty(power.profile) {
+                if let Some((cmd_out, intent)) = console.execute_if_not_empty(power.profile) {
                     status = cmd_out;
+                    match intent {
+                        HumanIntent::ActivateGamingRig => {
+                            active = 0;
+                            wm.mode = LayoutMode::FocusTheater;
+                            let _ = gamepad.sync_with_os(win_p);
+                            beeper.emit_chime(1318);
+                        }
+                        HumanIntent::ActivateWorkSpace => {
+                            wm.mode = LayoutMode::SplitTrio;
+                            clipboard.copy_from_phantom(win_p, b"WORK_SYNC");
+                        }
+                        HumanIntent::ActivateVaultLock => {
+                            if !crypto_vault.is_sealed {
+                                let _ = crypto_vault.toggle_seal();
+                            }
+                        }
+                        HumanIntent::None => {}
+                    }
                 } else {
                     let sample_code = [0x90, 0xB8, 0xBB, 0x01, 0x0F, 0xC3];
                     match active {
