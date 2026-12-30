@@ -25,5 +25,5 @@ jobs:
       - name: Збереження готового образу ядра (Artifact)
         uses: actions/upload-artifact@v4
         with:
-          name: HumSys-Chameleon-UEFI-v10.0.0
+          name: HumSys-Chameleon-UEFI-v12.0.0
           path: target/x86_64-unknown-uefi/release/hum_sys.efi
