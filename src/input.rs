@@ -33,8 +33,10 @@ pub enum UserAction {
     ToggleHybridSleep,
     ToggleWirelessMesh,
     ToggleBatteryLimit,
-    ToggleEyeComfort, // F12 -> 1 (Денний / Нічний захист зору)
-    ToggleNeuralNpu,  // F12 -> 2 (Локальний ШІ-співпроцесор NPU)
+    ToggleEyeComfort,
+    ToggleNeuralNpu,
+    ToggleFocusShield, // F12 -> 3 (Щит концентрації / Do Not Disturb)
+    VerifyOtaSlot,     // F12 -> 4 (Перевірка слотів оновлення ядра A/B)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -109,6 +111,8 @@ impl InputController {
                             0x0071 | 0x0051 => UserAction::ToggleBatteryLimit,
                             0x0031 => UserAction::ToggleEyeComfort,
                             0x0032 => UserAction::ToggleNeuralNpu,
+                            0x0033 => UserAction::ToggleFocusShield,
+                            0x0034 => UserAction::VerifyOtaSlot,
                             _ => UserAction::None,
                         };
                     }
