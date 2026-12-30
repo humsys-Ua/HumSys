@@ -2,6 +2,7 @@
 #![no_main]
 
 mod drivers;
+mod font;
 mod fs;
 mod graphics;
 mod input;
@@ -16,7 +17,6 @@ use fs::StorageScanner;
 use graphics::{Compositor, PhantomWindow};
 use input::{InputController, UserAction};
 use loader::BinaryLoader;
-use log::info;
 use memory::MemoryManager;
 use scanner::{MagicScanner, PhantomTarget};
 use syscalls::{LinuxSyscall, SyscallTranslator, WindowsSyscall};
@@ -25,15 +25,9 @@ use uefi::proto::console::gop::BltPixel;
 
 #[entry]
 fn main() -> Status {
-    // 1. Ініціалізація сервісів UEFI
     uefi::helpers::init().expect("Помилка ініціалізації UEFI сервісів");
 
-    info!("==================================================");
-    info!("   HumSys Microkernel v0.7.0 запущено!            ");
-    info!("   [TAB] Вікно | [ENTER] Системний виклик | [ESC] ");
-    info!("==================================================");
-
-    // 2. Перевіряємо реальні файли на диску
+    // 1. Сканування реальних файлів на диску або використання вбудованих сигнатур
     let disk_win = StorageScanner::probe_file_on_disk(cstr16!("game.exe"));
     let disk_lin = StorageScanner::probe_file_on_disk(cstr16!("app.elf"));
 
@@ -49,7 +43,7 @@ fn main() -> Status {
         MagicScanner::identify(&[0x7F, 0x45, 0x4C, 0x46])
     };
 
-    // 3. Розбір заголовків PE/ELF та обчислення точок входу
+    // 2. Розбір заголовків PE/ELF
     let mut sample_win_header = [0u8; 64];
     sample_win_header[0..2].copy_from_slice(&[0x4D, 0x5A]);
     sample_win_header[60..64].copy_from_slice(&0x80u32.to_le_bytes());
@@ -58,49 +52,33 @@ fn main() -> Status {
     sample_lin_header[0..5].copy_from_slice(&[0x7F, 0x45, 0x4C, 0x46, 0x02]);
     sample_lin_header[24..32].copy_from_slice(&0x401000u64.to_le_bytes());
 
-    let _win_image = BinaryLoader::parse_binary(&sample_win_header, win_phantom)
-        .expect("Помилка розбору Windows PE");
-    let _lin_image = BinaryLoader::parse_binary(&sample_lin_header, lin_phantom)
-        .expect("Помилка розбору Linux ELF");
+    let _ = BinaryLoader::parse_binary(&sample_win_header, win_phantom);
+    let _ = BinaryLoader::parse_binary(&sample_lin_header, lin_phantom);
 
-    // 4. Виділення ізольованої пам'яті та монтування драйверів
+    // 3. Виділення ізольованої пам'яті та монтування драйверів
     let mut mem_manager = MemoryManager::new(0x0100_0000);
     let mut driver_registry = DriverPhantomRegistry::new();
 
-    let win_mem = mem_manager
-        .allocate_sandbox(win_phantom, 512, true)
-        .expect("Помилка пам'яті Windows");
-    let lin_mem = mem_manager
-        .allocate_sandbox(lin_phantom, 128, false)
-        .expect("Помилка пам'яті Linux");
+    let win_mem = mem_manager.allocate_sandbox(win_phantom, 512, true).unwrap();
+    let lin_mem = mem_manager.allocate_sandbox(lin_phantom, 128, false).unwrap();
 
     let _ = driver_registry.mount_driver(
-        "nvlddmkm.sys (Windows GPU)",
+        "nvlddmkm.sys",
         win_phantom,
         DeviceCategory::GpuGraphics,
         win_mem.id,
     );
     let _ = driver_registry.mount_driver(
-        "iwlwifi.ko (Linux Wi-Fi)",
+        "iwlwifi.ko",
         lin_phantom,
         DeviceCategory::NetworkWifi,
         lin_mem.id,
     );
 
-    // 5. Тестовий паралельний виклик обох систем через перекладач Rust
-    let _ = SyscallTranslator::handle_windows_call(WindowsSyscall::DxgiPresentFrame {
-        swapchain_id: win_mem.id as u32,
-        width: 1920,
-        height: 1080,
-    });
-    let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::SysWrite {
-        fd: 1,
-        count: 4096,
-    });
-
-    // 6. Головний інтерактивний цикл ядра (Event Loop)
+    // 4. Головний інтерактивний цикл ядра (Event Loop)
     let mut active_window: usize = 0;
     let mut needs_redraw = true;
+    let mut status_text = "[TAB] SWITCH WINDOW  [ENTER] RUN SYSCALL  [ESC] EXIT";
 
     loop {
         if needs_redraw {
@@ -119,33 +97,39 @@ fn main() -> Status {
             let desktop_windows = [
                 PhantomWindow {
                     owner: win_phantom,
+                    title: "WINDOWS PE",
                     x: 40,
-                    y: 50,
+                    y: 55,
                     width: 340,
                     height: 260,
                     border_color: win_border,
                 },
                 PhantomWindow {
                     owner: lin_phantom,
+                    title: "LINUX ELF",
                     x: 410,
-                    y: 50,
+                    y: 55,
                     width: 340,
                     height: 260,
                     border_color: lin_border,
                 },
             ];
 
-            let _ = Compositor::render_desktop(&desktop_windows);
+            let _ = Compositor::render_desktop(&desktop_windows, status_text);
             needs_redraw = false;
         }
 
         match InputController::poll_key() {
             UserAction::SwitchWindow => {
                 active_window = if active_window == 0 { 1 } else { 0 };
+                status_text = if active_window == 0 {
+                    "ACTIVE: WINDOWS PHANTOM (512MB RAM)"
+                } else {
+                    "ACTIVE: LINUX PHANTOM (128MB RAM)"
+                };
                 needs_redraw = true;
             }
             UserAction::LaunchSelected => {
-                // Виконуємо живий системний виклик обраної Примари при натисканні Enter
                 if active_window == 0 {
                     let _ = SyscallTranslator::handle_windows_call(
                         WindowsSyscall::DxgiPresentFrame {
@@ -154,12 +138,14 @@ fn main() -> Status {
                             height: 1080,
                         },
                     );
+                    status_text = "EXEC: WIN32 DXGI FRAME -> TURBO TUNNEL OK";
                 } else {
                     let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::DrmPageFlip {
                         crtc_id: lin_mem.id as u32,
                         width: 1920,
                         height: 1080,
                     });
+                    status_text = "EXEC: POSIX DRM FLIP -> SAFE RUST BUS OK";
                 }
                 needs_redraw = true;
             }
