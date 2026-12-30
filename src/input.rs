@@ -30,7 +30,9 @@ pub enum UserAction {
     VerifyHumanBio,
     RunAutomationMacro,
     ScanUsbHotplug,
-    ToggleHybridSleep, // F12 -> Z (Миттєвий сон / пробудження системи)
+    ToggleHybridSleep,
+    ToggleWirelessMesh, // F12 -> Y (Бездротовий міст BT + Wi-Fi Direct)
+    ToggleBatteryLimit, // F12 -> Q (Режим збереження батареї 80% / 100%)
     AppTextChar(char),
     ExitSystem,
     None,
@@ -101,6 +103,8 @@ impl InputController {
                             0x006A | 0x004A => UserAction::RunAutomationMacro,
                             0x0078 | 0x0058 => UserAction::ScanUsbHotplug,
                             0x007A | 0x005A => UserAction::ToggleHybridSleep,
+                            0x0079 | 0x0059 => UserAction::ToggleWirelessMesh,
+                            0x0071 | 0x0051 => UserAction::ToggleBatteryLimit,
                             _ => UserAction::None,
                         };
                     }
