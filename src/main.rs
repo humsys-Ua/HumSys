@@ -23,6 +23,8 @@ mod snapshot_firewall;
 mod sys_console;
 mod syscalls;
 mod touch_bridge;
+mod ui_widgets;
+mod vm_executor;
 
 use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
@@ -46,6 +48,7 @@ use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
 use uefi::prelude::*;
 use uefi::proto::console::gop::BltPixel;
+use vm_executor::SandboxExecutor;
 
 #[entry]
 fn main() -> Status {
@@ -89,6 +92,11 @@ fn main() -> Status {
     let _ = cpu.spawn_task(lin_p, TaskPriority::StandardApp);
     let _ = cpu.spawn_task(and_p, TaskPriority::StandardApp);
 
+    // Ініціалізуємо контексти віртуальних процесорів (VM) для кожної Примари (v3.0)
+    let mut win_vm = SandboxExecutor::new_context(win_p, win_m.base_addr + 0x1000);
+    let mut lin_vm = SandboxExecutor::new_context(lin_p, lin_m.base_addr + 0x1000);
+    let mut and_vm = SandboxExecutor::new_context(and_p, and_m.base_addr + 0x1000);
+
     let mut vswitch = VirtualNetSwitch::new();
     let _ = vswitch.attach_phantom(win_p, NetTrafficClass::LowLatencyGaming);
     let _ = vswitch.attach_phantom(lin_p, NetTrafficClass::BulkDownload);
@@ -105,7 +113,6 @@ fn main() -> Status {
     let mut vault = SecuritySnapshotEngine::new();
     let _ = vault.inspect_policy(win_p, true);
 
-    // Передстартова самодіагностика ядра (POST)
     let post = KernelSelfTest::run_boot_post(&mem, &vault, win_m.id, lin_m.base_addr);
 
     let mut console = SystemConsole::new();
@@ -116,7 +123,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 {
-        "CHAMELEON POST OK [2/2] - TYPE 'HELP' OR PRESS [F12]"
+        "HUMSYS V3.0 VISUAL+VM READY - [ENTER] RUN VM  [F12] CMD"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -161,9 +168,9 @@ fn main() -> Status {
             let org = BltPixel::new(249, 115, 22);
 
             let wins = [
-                PhantomWindow { owner: win_p, title: "WINDOWS PE", x: 20, y: 55, width: 240, height: 260, border_color: if active == 0 { org } else { BltPixel::new(59, 130, 246) } },
-                PhantomWindow { owner: lin_p, title: "LINUX ELF", x: 270, y: 55, width: 240, height: 260, border_color: if active == 1 { org } else { BltPixel::new(168, 85, 247) } },
-                PhantomWindow { owner: and_p, title: "ANDROID DEX", x: and_rect.0, y: and_rect.1, width: and_rect.2, height: and_rect.3, border_color: if active == 2 { org } else { BltPixel::new(34, 197, 94) } },
+                PhantomWindow { owner: win_p, title: "WINDOWS PE", x: 20, y: 55, width: 240, height: 260, border_color: if active == 0 { org } else { BltPixel::new(59, 130, 246) }, gpu_load_percent: 70 },
+                PhantomWindow { owner: lin_p, title: "LINUX ELF", x: 270, y: 55, width: 240, height: 260, border_color: if active == 1 { org } else { BltPixel::new(168, 85, 247) }, gpu_load_percent: 15 },
+                PhantomWindow { owner: and_p, title: "ANDROID DEX", x: and_rect.0, y: and_rect.1, width: and_rect.2, height: and_rect.3, border_color: if active == 2 { org } else { BltPixel::new(34, 197, 94) }, gpu_load_percent: 15 },
             ];
             let display_line = if console.current_input().is_empty() {
                 status
@@ -239,22 +246,23 @@ fn main() -> Status {
                 status = vault.save_snapshot(active, target, addr, power.allowed_gpu_cap_percent);
                 redraw = true;
             }
-                        UserAction::LaunchSelected => {
+            UserAction::LaunchSelected => {
                 if let Some(cmd_out) = console.execute_if_not_empty(power.profile) {
                     status = cmd_out;
                 } else {
+                    let sample_code = [0x90, 0xB8, 0xBB, 0x01, 0x0F, 0xC3];
                     match active {
                         0 => {
                             let _ = SyscallTranslator::handle_windows_call(WindowsSyscall::DxgiPresentFrame { swapchain_id: 0, width: 1920, height: 1080 });
-                            status = provisioner.report.cpu_vendor;
+                            status = SandboxExecutor::execute_burst(&mut win_vm, &sample_code);
                         }
                         1 => {
                             let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::DrmPageFlip { crtc_id: 1, width: 1920, height: 1080 });
-                            status = "EXEC: POSIX DRM OK";
+                            status = SandboxExecutor::execute_burst(&mut lin_vm, &sample_code);
                         }
                         _ => {
                             let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchDown { local_x: 120, local_y: 130 });
-                            status = "EXEC: ANDROID TAP OK";
+                            status = SandboxExecutor::execute_burst(&mut and_vm, &sample_code);
                         }
                     }
                 }
