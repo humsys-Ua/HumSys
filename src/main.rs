@@ -13,6 +13,7 @@ mod cloud_sync;
 mod crash_guard;
 mod crypto_vault;
 mod drivers;
+mod eye_comfort;
 mod font;
 mod fs;
 mod gamepad_bridge;
@@ -27,6 +28,7 @@ mod loader;
 mod macro_engine;
 mod memory;
 mod multi_display;
+mod neural_accelerator;
 mod neural_command;
 mod pkg_fetcher;
 mod plugin_bus;
@@ -64,6 +66,7 @@ use cloud_sync::ProfileMigrationBridge;
 use crash_guard::KernelBlackBox;
 use crypto_vault::CryptoMemoryVault;
 use drivers::DriverPhantomRegistry;
+use eye_comfort::EyeComfortEngine;
 use fs::StorageScanner;
 use gamepad_bridge::UniversalGamepadBridge;
 use gesture_pad::GestureNavigationEngine;
@@ -76,6 +79,7 @@ use loader::BinaryLoader;
 use macro_engine::{AutomationMacro, UserMacroEngine};
 use memory::MemoryManager;
 use multi_display::MultiDisplayController;
+use neural_accelerator::LocalNeuralEngine;
 use neural_command::HumanIntent;
 use pkg_fetcher::LibraryFetcher;
 use plugin_bus::PluginExtensionBus;
@@ -160,6 +164,8 @@ fn main() -> Status {
     let mut blackbox = KernelBlackBox::new();
     let mut wireless = WirelessMeshController::new();
     let mut battery = SmartBatteryGuard::new();
+    let mut eye_care = EyeComfortEngine::new();
+    let mut npu = LocalNeuralEngine::new();
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -200,7 +206,7 @@ fn main() -> Status {
     let mut active: usize = 0;
     let mut redraw = true;
     let mut status = if post.total_passed == 2 && blackbox.fault_events_intercepted == 0 {
-        "HUMSYS V16.0 WIRELESS+BATTERY - [F12->Y] WIFI  [F12->Q] BAT"
+        "HUMSYS V17.0 NPU+EYECARE - [F12->1] EYE  [F12->2] NPU CORE"
     } else {
         "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
     };
@@ -275,7 +281,7 @@ fn main() -> Status {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
-                    "HOST [F12]: [Y]WIFI [Q]BATTERY [Z]SLEEP [X]USB [J]MACRO"
+                    "HOST [F12]: [1]EYE [2]NPU [Y]WIFI [Q]BAT [Z]SLEEP [X]USB"
                 } else {
                     "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
                 };
@@ -291,6 +297,14 @@ fn main() -> Status {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 AcousticThemePlayer::play_os_feedback(&beeper, target);
                 status = vswitch.route_packet(target);
+                redraw = true;
+            }
+            UserAction::ToggleEyeComfort => {
+                status = eye_care.toggle_mode();
+                redraw = true;
+            }
+            UserAction::ToggleNeuralNpu => {
+                status = npu.toggle_npu();
                 redraw = true;
             }
             UserAction::ToggleWirelessMesh => {
