@@ -10,6 +10,7 @@ mod ipc;
 mod loader;
 mod memory;
 mod scanner;
+mod scheduler;
 mod syscalls;
 
 use drivers::{DeviceCategory, DriverPhantomRegistry};
@@ -19,6 +20,7 @@ use input::{InputController, UserAction};
 use loader::BinaryLoader;
 use memory::MemoryManager;
 use scanner::{MagicScanner, PhantomTarget};
+use scheduler::{TaskPriority, TaskScheduler};
 use syscalls::{LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use uefi::prelude::*;
 use uefi::proto::console::gop::BltPixel;
@@ -75,12 +77,21 @@ fn main() -> Status {
         lin_mem.id,
     );
 
-    // 4. Головний інтерактивний цикл ядра (Event Loop)
+    // 4. Ініціалізація планувальника процесора CPU (v0.9.0)
+    let mut cpu_scheduler = TaskScheduler::new();
+    let _ = cpu_scheduler.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
+    let _ = cpu_scheduler.spawn_task(win_phantom, TaskPriority::GamingTurbo);
+    let _ = cpu_scheduler.spawn_task(lin_phantom, TaskPriority::StandardApp);
+
+    // 5. Головний інтерактивний цикл ядра (Event Loop)
     let mut active_window: usize = 0;
     let mut needs_redraw = true;
-    let mut status_text = "[TAB] SWITCH WINDOW  [ENTER] RUN SYSCALL  [ESC] EXIT";
+    let mut status_text = "V0.9 CPU SCHEDULER READY - [TAB] WINDOW [ENTER] RUN";
 
     loop {
+        // Планувальник CPU виділяє квант часу наступній Примарі в черзі
+        let _active_task = cpu_scheduler.schedule_tick();
+
         if needs_redraw {
             let win_border = if active_window == 0 {
                 BltPixel::new(249, 115, 22)
@@ -123,9 +134,9 @@ fn main() -> Status {
             UserAction::SwitchWindow => {
                 active_window = if active_window == 0 { 1 } else { 0 };
                 status_text = if active_window == 0 {
-                    "ACTIVE: WINDOWS PHANTOM (512MB RAM)"
+                    "CPU FOCUS: WINDOWS (16MS TURBO SLICE)"
                 } else {
-                    "ACTIVE: LINUX PHANTOM (128MB RAM)"
+                    "CPU FOCUS: LINUX (8MS STANDARD SLICE)"
                 };
                 needs_redraw = true;
             }
