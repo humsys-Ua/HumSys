@@ -7,6 +7,7 @@ mod drivers;
 mod font;
 mod fs;
 mod graphics;
+mod hw_provisioner;
 mod input;
 mod ipc;
 mod loader;
@@ -20,9 +21,10 @@ mod touch_bridge;
 
 use audio_mixer::RustAudioMixer;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
-use drivers::{DeviceCategory, DriverPhantomRegistry};
+use drivers::DriverPhantomRegistry;
 use fs::StorageScanner;
 use graphics::{Compositor, PhantomWindow};
+use hw_provisioner::HardwareProvisioner;
 use input::{InputController, UserAction};
 use loader::BinaryLoader;
 use memory::MemoryManager;
@@ -38,6 +40,9 @@ use uefi::proto::console::gop::BltPixel;
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().expect("UEFI init failed");
+
+    // 1. Сканування реального заліза та формування списку необхідних драйверів
+    let mut provisioner = HardwareProvisioner::scan_hardware();
 
     let win_p = match StorageScanner::probe_file_on_disk(cstr16!("game.exe")) {
         PhantomTarget::Unknown => MagicScanner::identify(&[0x4D, 0x5A, 0x90, 0x00]),
@@ -60,9 +65,8 @@ fn main() -> Status {
     let lin_m = mem.allocate_sandbox(lin_p, 128, false).unwrap();
     let and_m = mem.allocate_sandbox(and_p, 256, false).unwrap();
 
-    let _ = drv.mount_driver("nvlddmkm.sys", win_p, DeviceCategory::GpuGraphics, win_m.id);
-    let _ = drv.mount_driver("iwlwifi.ko", lin_p, DeviceCategory::NetworkWifi, lin_m.id);
-    let _ = drv.mount_driver("android.input", and_p, DeviceCategory::AudioInput, and_m.id);
+    // Автоматичне встановлення виявленого списку драйверів у кожну Примару при старті
+    let init_drv_msg = provisioner.install_all_drivers(&mut drv, win_m.id, lin_m.id, and_m.id);
 
     let mut cpu = TaskScheduler::new();
     let _ = cpu.spawn_task(PhantomTarget::NativeRust, TaskPriority::SystemCore);
@@ -90,7 +94,7 @@ fn main() -> Status {
     let mut touch = MouseToTouchBridge::new(560, 150);
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "V1.4 COMPLETE - [TAB] WIN [S] SNAP [P] PWR [M] MUTE [C] SYNC";
+    let mut status = init_drv_msg;
     let and_rect = (520usize, 55usize, 240usize, 260usize);
 
     loop {
@@ -143,6 +147,10 @@ fn main() -> Status {
                 };
                 redraw = true;
             }
+            UserAction::InstallDrivers => {
+                status = provisioner.install_all_drivers(&mut drv, win_m.id, lin_m.id, and_m.id);
+                redraw = true;
+            }
             UserAction::CrossCopyPaste => {
                 let src = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 clipboard.copy_from_phantom(src, b"HUMSYS_SHARED_TOKEN");
@@ -172,7 +180,7 @@ fn main() -> Status {
             }
             UserAction::LaunchSelected => {
                 match active {
-                    0 => { let _ = SyscallTranslator::handle_windows_call(WindowsSyscall::DxgiPresentFrame { swapchain_id: 0, width: 1920, height: 1080 }); status = "EXEC: WIN32 DXGI OK"; }
+                    0 => { let _ = SyscallTranslator::handle_windows_call(WindowsSyscall::DxgiPresentFrame { swapchain_id: 0, width: 1920, height: 1080 }); status = provisioner.report.cpu_vendor; }
                     1 => { let _ = SyscallTranslator::handle_linux_call(LinuxSyscall::DrmPageFlip { crtc_id: 1, width: 1920, height: 1080 }); status = "EXEC: POSIX DRM OK"; }
                     _ => { let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchDown { local_x: 120, local_y: 130 }); status = "EXEC: ANDROID TAP OK"; }
                 }
