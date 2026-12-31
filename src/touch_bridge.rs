@@ -3,9 +3,9 @@
 use core::ffi::c_void;
 use uefi::boot::{self, SearchType};
 use uefi::proto::console::pointer::Pointer;
+use uefi::proto::unsafe_protocol;
 use uefi::{Guid, Identify, Status};
 
-// Стандартний GUID специфікації UEFI для EFI_ABSOLUTE_POINTER_PROTOCOL (usb-tablet / тачпад)
 const ABS_POINTER_GUID: Guid = Guid::from_bytes([
     0x2B, 0xD3, 0x59, 0x8D, 0x55, 0xC6, 0xE9, 0x4A,
     0x9B, 0x15, 0xF2, 0x59, 0x04, 0x99, 0x2A, 0x43,
@@ -31,6 +31,7 @@ struct AbsPointerState {
 }
 
 #[repr(C)]
+#[unsafe_protocol(ABS_POINTER_GUID)]
 struct AbsPointerProtocol {
     reset: extern "efiapi" fn(*mut AbsPointerProtocol, bool) -> Status,
     get_state: extern "efiapi" fn(*mut AbsPointerProtocol, *mut AbsPointerState) -> Status,
@@ -69,7 +70,7 @@ impl MouseToTouchBridge {
         // 1. Пряме опитування EFI_ABSOLUTE_POINTER_PROTOCOL (usb-tablet у QEMU та тачпади)
         if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&ABS_POINTER_GUID)) {
             if let Some(&handle) = handles.first() {
-                if let Ok(iface) = unsafe {
+                if let Ok(mut iface) = unsafe {
                     boot::open_protocol::<AbsPointerProtocol>(
                         boot::OpenProtocolParams {
                             handle,
@@ -79,34 +80,32 @@ impl MouseToTouchBridge {
                         boot::OpenProtocolAttributes::GetProtocol,
                     )
                 } {
-                    let proto_ptr = iface.interface.get();
-                    if !proto_ptr.is_null() {
-                        unsafe {
-                            let mut state = AbsPointerState {
-                                current_x: 0,
-                                current_y: 0,
-                                current_z: 0,
-                                active_buttons: 0,
-                            };
-                            if ((*proto_ptr).get_state)(proto_ptr, &mut state) == Status::SUCCESS {
-                                got_input = true;
-                                let mode = &*(*proto_ptr).mode;
-                                let max_x = mode.abs_max_x.saturating_sub(mode.abs_min_x).max(1) as i64;
-                                let max_y = mode.abs_max_y.saturating_sub(mode.abs_min_y).max(1) as i64;
+                    let proto_ptr: *mut AbsPointerProtocol = &mut *iface;
+                    unsafe {
+                        let mut state = AbsPointerState {
+                            current_x: 0,
+                            current_y: 0,
+                            current_z: 0,
+                            active_buttons: 0,
+                        };
+                        if ((*proto_ptr).get_state)(proto_ptr, &mut state) == Status::SUCCESS {
+                            got_input = true;
+                            let mode = &*(*proto_ptr).mode;
+                            let max_x = mode.abs_max_x.saturating_sub(mode.abs_min_x).max(1) as i64;
+                            let max_y = mode.abs_max_y.saturating_sub(mode.abs_min_y).max(1) as i64;
 
-                                let rel_x = state.current_x.saturating_sub(mode.abs_min_x) as i64;
-                                let rel_y = state.current_y.saturating_sub(mode.abs_min_y) as i64;
+                            let rel_x = state.current_x.saturating_sub(mode.abs_min_x) as i64;
+                            let rel_y = state.current_y.saturating_sub(mode.abs_min_y) as i64;
 
-                                let new_x = ((rel_x * (screen_w as i64)) / max_x) as i32;
-                                let new_y = ((rel_y * (screen_h as i64)) / max_y) as i32;
+                            let new_x = ((rel_x * (screen_w as i64)) / max_x) as i32;
+                            let new_y = ((rel_y * (screen_h as i64)) / max_y) as i32;
 
-                                if new_x != self.cursor_x || new_y != self.cursor_y {
-                                    self.cursor_x = new_x.clamp(0, screen_w.saturating_sub(10));
-                                    self.cursor_y = new_y.clamp(0, screen_h.saturating_sub(10));
-                                    moved = true;
-                                }
-                                left_now = (state.active_buttons & 0x1) != 0;
+                            if new_x != self.cursor_x || new_y != self.cursor_y {
+                                self.cursor_x = new_x.clamp(0, screen_w.saturating_sub(10));
+                                self.cursor_y = new_y.clamp(0, screen_h.saturating_sub(10));
+                                moved = true;
                             }
+                            left_now = (state.active_buttons & 0x1) != 0;
                         }
                     }
                 }
