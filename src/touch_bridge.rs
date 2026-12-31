@@ -1,7 +1,42 @@
 #![allow(dead_code)]
 
-use uefi::boot;
-use uefi::proto::console::pointer::{AbsolutePointer, Pointer};
+use core::ffi::c_void;
+use uefi::boot::{self, SearchType};
+use uefi::proto::console::pointer::Pointer;
+use uefi::{Guid, Identify, Status};
+
+// Стандартний GUID специфікації UEFI для EFI_ABSOLUTE_POINTER_PROTOCOL (usb-tablet / тачпад)
+const ABS_POINTER_GUID: Guid = Guid::from_bytes([
+    0x2B, 0xD3, 0x59, 0x8D, 0x55, 0xC6, 0xE9, 0x4A,
+    0x9B, 0x15, 0xF2, 0x59, 0x04, 0x99, 0x2A, 0x43,
+]);
+
+#[repr(C)]
+struct AbsPointerMode {
+    abs_min_x: u64,
+    abs_min_y: u64,
+    abs_min_z: u64,
+    abs_max_x: u64,
+    abs_max_y: u64,
+    abs_max_z: u64,
+    attributes: u32,
+}
+
+#[repr(C)]
+struct AbsPointerState {
+    current_x: u64,
+    current_y: u64,
+    current_z: u64,
+    active_buttons: u32,
+}
+
+#[repr(C)]
+struct AbsPointerProtocol {
+    reset: extern "efiapi" fn(*mut AbsPointerProtocol, bool) -> Status,
+    get_state: extern "efiapi" fn(*mut AbsPointerProtocol, *mut AbsPointerState) -> Status,
+    wait_for_input: *mut c_void,
+    mode: *const AbsPointerMode,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AndroidTouchEvent {
@@ -31,33 +66,54 @@ impl MouseToTouchBridge {
         let mut left_now = self.was_left_pressed;
         let mut got_input = false;
 
-        // 1. Пріоритет: сучасний протокол AbsolutePointer (usb-tablet у QEMU та тачпади ноутбуків)
-        if let Ok(abs_handle) = boot::get_handle_for_protocol::<AbsolutePointer>() {
-            if let Ok(mut abs_ptr) = boot::open_protocol_exclusive::<AbsolutePointer>(abs_handle) {
-                let mode = *abs_ptr.mode();
-                if let Ok(Some(state)) = abs_ptr.read_state() {
-                    got_input = true;
-                    let max_x = (mode.absolute_max_x.saturating_sub(mode.absolute_min_x)).max(1) as i64;
-                    let max_y = (mode.absolute_max_y.saturating_sub(mode.absolute_min_y)).max(1) as i64;
+        // 1. Пряме опитування EFI_ABSOLUTE_POINTER_PROTOCOL (usb-tablet у QEMU та тачпади)
+        if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&ABS_POINTER_GUID)) {
+            if let Some(&handle) = handles.first() {
+                if let Ok(iface) = unsafe {
+                    boot::open_protocol::<AbsPointerProtocol>(
+                        boot::OpenProtocolParams {
+                            handle,
+                            agent: boot::image_handle(),
+                            controller: None,
+                        },
+                        boot::OpenProtocolAttributes::GetProtocol,
+                    )
+                } {
+                    let proto_ptr = iface.interface.get();
+                    if !proto_ptr.is_null() {
+                        unsafe {
+                            let mut state = AbsPointerState {
+                                current_x: 0,
+                                current_y: 0,
+                                current_z: 0,
+                                active_buttons: 0,
+                            };
+                            if ((*proto_ptr).get_state)(proto_ptr, &mut state) == Status::SUCCESS {
+                                got_input = true;
+                                let mode = &*(*proto_ptr).mode;
+                                let max_x = mode.abs_max_x.saturating_sub(mode.abs_min_x).max(1) as i64;
+                                let max_y = mode.abs_max_y.saturating_sub(mode.abs_min_y).max(1) as i64;
 
-                    let rel_x = state.current_x.saturating_sub(mode.absolute_min_x) as i64;
-                    let rel_y = state.current_y.saturating_sub(mode.absolute_min_y) as i64;
+                                let rel_x = state.current_x.saturating_sub(mode.abs_min_x) as i64;
+                                let rel_y = state.current_y.saturating_sub(mode.abs_min_y) as i64;
 
-                    let new_x = ((rel_x * (screen_w as i64)) / max_x) as i32;
-                    let new_y = ((rel_y * (screen_h as i64)) / max_y) as i32;
+                                let new_x = ((rel_x * (screen_w as i64)) / max_x) as i32;
+                                let new_y = ((rel_y * (screen_h as i64)) / max_y) as i32;
 
-                    if new_x != self.cursor_x || new_y != self.cursor_y {
-                        self.cursor_x = new_x.clamp(0, screen_w.saturating_sub(10));
-                        self.cursor_y = new_y.clamp(0, screen_h.saturating_sub(10));
-                        moved = true;
+                                if new_x != self.cursor_x || new_y != self.cursor_y {
+                                    self.cursor_x = new_x.clamp(0, screen_w.saturating_sub(10));
+                                    self.cursor_y = new_y.clamp(0, screen_h.saturating_sub(10));
+                                    moved = true;
+                                }
+                                left_now = (state.active_buttons & 0x1) != 0;
+                            }
+                        }
                     }
-                    // Біт 0 (0x1) у active_buttons — це ліва кнопка миші / дотик
-                    left_now = (state.active_buttons & 0x1) != 0;
                 }
             }
         }
 
-        // 2. Резерв: класичний відносний протокол SimplePointer (PS/2 миша)
+        // 2. Резерв: класичний SimplePointer (PS/2 миша)
         if !got_input {
             if let Ok(handle) = boot::get_handle_for_protocol::<Pointer>() {
                 if let Ok(mut pointer) = boot::open_protocol_exclusive::<Pointer>(handle) {
