@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 
-use crate::graphics::PhantomWindow;
 use crate::scanner::PhantomTarget;
 use uefi::proto::console::gop::BltPixel;
 
