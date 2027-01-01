@@ -67,6 +67,6 @@ pub fn draw_text(
                 }
             }
         }
-        cursor_x += 9 * scale; // Відступ між літерами
+        cursor_x += 7 * scale; // Відступ між літерами
     }
 }
