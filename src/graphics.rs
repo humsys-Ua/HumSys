@@ -96,13 +96,14 @@ impl Compositor {
         }
 
         // 2. Малюємо вікна операційних систем (неактивні спочатку, активне — на передньому плані!)
-        let draw_order = match active_idx {
-            0 =>,
-            1 =>,
-            _ =>,
+         let (d0, d1, d2) = match active_idx {
+            0 => (1, 2, 0),
+            1 => (0, 2, 1),
+            _ => (0, 1, 2),
         };
 
-        for &idx in &draw_order {
+
+        for idx in core::iter::once(d0).chain(core::iter::once(d1)).chain(core::iter::once(d2)) {
             let win = ws.os_wins[idx];
             // Не малюємо вікно, якщо воно згорнуте або вже є головним робочим столом
             if win.is_minimized || ws.main_desktop_os == Some(idx) {
@@ -221,7 +222,7 @@ impl Compositor {
             draw_text(&mut gop, "CLICK [HOME] ON TASKBAR TO RESTORE MULTI-WINDOW DESKTOP", 24, 36, muted, 1);
         }
 
-        for &idx in &draw_order {
+         for idx in core::iter::once(d0).chain(core::iter::once(d1)).chain(core::iter::once(d2)) {
             let win = ws.os_wins[idx];
             if win.is_minimized || ws.main_desktop_os == Some(idx) {
                 continue;
