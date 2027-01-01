@@ -1,14 +1,13 @@
 #![allow(dead_code)]
 
+use crate::desktop_apps::ToolWindowKind;
 use crate::neural_command::{HumanIntent, NeuralIntentParser};
 use crate::power_thermal::PowerProfile;
-use crate::welcome_tour::HumanWelcomeAssistant;
 
 pub struct SystemConsole {
     cmd_buffer: [u8; 32],
     cmd_len: usize,
     pub is_config_saved: bool,
-    tip_counter: usize,
 }
 
 impl SystemConsole {
@@ -17,7 +16,6 @@ impl SystemConsole {
             cmd_buffer: [0u8; 32],
             cmd_len: 0,
             is_config_saved: false,
-            tip_counter: 1,
         }
     }
 
@@ -38,27 +36,38 @@ impl SystemConsole {
         core::str::from_utf8(&self.cmd_buffer[..self.cmd_len]).unwrap_or("")
     }
 
-    pub fn execute_if_not_empty(&mut self, profile: PowerProfile) -> Option<(&'static str, HumanIntent)> {
+    pub fn execute_if_not_empty(
+        &mut self,
+        profile: PowerProfile,
+    ) -> Option<(&'static str, HumanIntent, Option<ToolWindowKind>)> {
         if self.cmd_len == 0 {
             return None;
         }
 
         let cmd = self.current_input();
         let intent = NeuralIntentParser::parse_intent(cmd);
+        let mut open_tool = None;
 
         let response = match intent {
             HumanIntent::ActivateGamingRig => "INTENT [GAME]: WIN MAXIMIZED + XINPUT + TURBO GPU",
             HumanIntent::ActivateWorkSpace => "INTENT [WORK]: 3-OS STUDIO + VFS + CLIPBOARD SYNC",
             HumanIntent::ActivateVaultLock => "INTENT [LOCK]: CRYPTO VAULT SEALED + SNAPSHOT OK",
             HumanIntent::None => match cmd {
-                "HELP" => "CMDS: PLAY | WORK | LOCK | TOUR | STATUS | INFO | SAVE",
-                "TOUR" | "TIP" => {
-                    let tip = HumanWelcomeAssistant::get_quick_tip(self.tip_counter);
-                    self.tip_counter += 1;
-                    tip
+                "HELP" => "CMDS: PLAY | WORK | LOCK | TOUR | DISKS | BROWSER | STATUS",
+                "TOUR" | "TIP" | "TIPS" => {
+                    open_tool = Some(ToolWindowKind::Tips);
+                    "OPENED FULL TIPS & GUIDE WINDOW"
                 }
-                "STATUS" => "ALL 3 PHANTOMS ONLINE (WIN+LIN+AND) | 55 MODS OK",
-                "INFO" => "HUMSYS V20.0 SOVEREIGN CHAMELEON MICROKERNEL",
+                "DISKS" => {
+                    open_tool = Some(ToolWindowKind::Disks);
+                    "OPENED GPT DISKS & VAULT MANAGER"
+                }
+                "BROWSER" | "LIBS" => {
+                    open_tool = Some(ToolWindowKind::Browser);
+                    "OPENED OS LIBRARY & RESOURCE BROWSER"
+                }
+                "STATUS" => "ALL 3 PHANTOMS ONLINE (WIN+LIN+AND) | 57 MODS OK",
+                "INFO" => "HUMSYS OSFOROS — SOVEREIGN CHAMELEON MICROKERNEL",
                 "SAVE" => {
                     self.is_config_saved = true;
                     match profile {
@@ -68,11 +77,11 @@ impl SystemConsole {
                     }
                 }
                 "CLEAN" => "MEMORY SANDBOXES & CACHE OPTIMIZED",
-                _ => "UNKNOWN CMD (TRY: PLAY, WORK, LOCK, TOUR, HELP)",
+                _ => "UNKNOWN CMD (TRY: PLAY, WORK, LOCK, TOUR, DISKS, BROWSER)",
             },
         };
 
         self.clear();
-        Some((response, intent))
+        Some((response, intent, open_tool))
     }
 }
