@@ -7,11 +7,13 @@ mod app_dock;
 mod audio_mixer;
 mod battery_health;
 mod bio_auth;
+mod boot_splash;
 mod bridge_services;
 mod chameleon;
 mod cloud_sync;
 mod crash_guard;
 mod crypto_vault;
+mod desktop_apps;
 mod display_scaler;
 mod drivers;
 mod eye_comfort;
@@ -65,18 +67,18 @@ use app_dock::UnifiedAppDock;
 use audio_mixer::RustAudioMixer;
 use battery_health::SmartBatteryGuard;
 use bio_auth::HumanBioAuth;
+use boot_splash::BootSplashScreen;
 use bridge_services::{CrossOsClipboard, NetTrafficClass, VirtualNetSwitch};
 use chameleon::ChameleonEngine;
 use cloud_sync::ProfileMigrationBridge;
-use crash_guard::KernelBlackBox;
 use crypto_vault::CryptoMemoryVault;
+use desktop_apps::{ToolWindowKind, WindowWorkspaceState};
 use display_scaler::AdaptiveDisplayScaler;
 use drivers::DriverPhantomRegistry;
 use eye_comfort::EyeComfortEngine;
 use focus_shield::DeepFocusShield;
 use fs::StorageScanner;
 use gamepad_bridge::UniversalGamepadBridge;
-use gesture_pad::GestureNavigationEngine;
 use gpt_storage::GptPartitionScanner;
 use graphics::Compositor;
 use hardware_beep::HardwareAcousticSignaler;
@@ -104,19 +106,23 @@ use sys_console::SystemConsole;
 use syscalls::{AndroidSyscall, LinuxSyscall, SyscallTranslator, WindowsSyscall};
 use tcp_stack::RustNetStack;
 use telemetry_hud::TelemetryHud;
-use touch_bridge::{AndroidTouchEvent, MouseToTouchBridge};
+use touch_bridge::MouseToTouchBridge;
 use uefi::prelude::*;
 use usb_hotplug::UsbHotplugMonitor;
 use vfs_bridge::UnifiedVfsBridge;
 use vm_executor::SandboxExecutor;
-use welcome_tour::HumanWelcomeAssistant;
-use window_manager::{DynamicWindowManager, LayoutMode};
 use wireless_mesh::WirelessMeshController;
 use workspaces::SmartWorkspaceManager;
 
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().expect("UEFI init failed");
+
+    // Вимикаємо 5-хвилинний апаратний Watchdog Timer UEFI (більше ніяких авто-перезавантажень!)
+    let _ = boot::set_watchdog_timer(0, 0x10000, None);
+
+    // Показуємо графічний екран завантаження HumSys OSforOS
+    BootSplashScreen::show_boot_sequence();
 
     let mut provisioner = HardwareProvisioner::scan_hardware();
     let beeper = HardwareAcousticSignaler::new();
@@ -153,7 +159,7 @@ fn main() -> Status {
     let _ = fetcher.fetch_for_phantom(and_p);
 
     let mut dock = UnifiedAppDock::new();
-    let mut wm = DynamicWindowManager::new();
+    let mut ws = WindowWorkspaceState::new();
     let vfs = UnifiedVfsBridge::new();
     let mut watchdog = AutonomousWatchdog::new();
     let mut migration = ProfileMigrationBridge::new();
@@ -169,9 +175,7 @@ fn main() -> Status {
     let mut bio_auth = HumanBioAuth::new();
     let mut macros = UserMacroEngine::new();
     let mut usb_mon = UsbHotplugMonitor::new();
-    let mut gestures = GestureNavigationEngine::new();
     let mut sleep_mgr = SleepHibernationEngine::new();
-    let mut blackbox = KernelBlackBox::new();
     let mut wireless = WirelessMeshController::new();
     let mut battery = SmartBatteryGuard::new();
     let mut eye_care = EyeComfortEngine::new();
@@ -213,17 +217,13 @@ fn main() -> Status {
 
     let mut console = SystemConsole::new();
     let mut clipboard = CrossOsClipboard::new();
-    let mut touch = MouseToTouchBridge::new(560, 150);
+    let mut touch = MouseToTouchBridge::new(400, 260);
     let mut scaler = AdaptiveDisplayScaler::new();
     let mut input_ctrl = InputController::new();
 
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = if post.total_passed == 2 && blackbox.fault_events_intercepted == 0 {
-        HumanWelcomeAssistant::get_quick_tip(0)
-    } else {
-        "CHAMELEON WARNING: CHECK SECURITY SANDBOXES"
-    };
+    let mut status = "HUMSYS OSFOROS READY — RMB FOR MENU, DRAG WINDOWS TO MOVE";
     loop {
         let _ = cpu.schedule_tick();
         if let Some(opt_msg) = watchdog.pulse() {
@@ -231,86 +231,183 @@ fn main() -> Status {
             redraw = true;
         }
 
-        if gestures.poll_quick_gesture() {
-            active = (active + 1) % 3;
-            let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
-            AcousticThemePlayer::play_os_feedback(&beeper, target);
-            status = "GESTURE [RMB]: SWITCHED ACTIVE OS PHANTOM";
+        let sw = scaler.width as i32;
+        let sh = scaler.height as i32;
+        ws.ensure_layout(sw, sh);
+
+        let ptr = touch.poll_pointer(sw, sh);
+        if ptr.moved || ptr.left_just_pressed || ptr.left_just_released || ptr.right_just_pressed {
             redraw = true;
         }
 
-        let (wins, and_rect) = wm.compute_windows(active, scaler.width, scaler.height, win_p, lin_p, and_p);
+        // Правий клік миші (RMB) -> контекстне меню
+        if ptr.right_just_pressed {
+            ws.context_menu.visible = true;
+            ws.context_menu.x = ptr.x.min(sw - 195);
+            ws.context_menu.y = ptr.y.min(sh - 175);
+        }
 
-        if let Some(ev) = touch.poll_touch(scaler.width as i32, scaler.height as i32) {
-            redraw = true;
-            match ev {
-                AndroidTouchEvent::TouchDown { x, y } => {
-                    if let Some((lx, ly)) = MouseToTouchBridge::map_to_window(x, y, and_rect.0, and_rect.1, and_rect.2, and_rect.3) {
-                        active = 2;
-                        let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchDown { local_x: lx, local_y: ly });
-                        status = mixer.trigger_priority_ducking(and_p);
+        // Перетягування або зміна розміру вікна при затиснутій ЛКМ
+        if ptr.left_down {
+            if let Some(d_idx) = ws.dragging_os {
+                ws.os_wins[d_idx].x = (ptr.x - ws.drag_offset_x).clamp(0, sw - 120);
+                ws.os_wins[d_idx].y = (ptr.y - ws.drag_offset_y).clamp(0, sh - 80);
+            } else if let Some(r_idx) = ws.resizing_os {
+                ws.os_wins[r_idx].w = (ptr.x - ws.os_wins[r_idx].x + 6).max(200);
+                ws.os_wins[r_idx].h = (ptr.y - ws.os_wins[r_idx].y + 6).max(120);
+            }
+        }
+
+        if ptr.left_just_released {
+            ws.dragging_os = None;
+            ws.resizing_os = None;
+        }
+
+        // Обробка кліків ЛКМ по елементах інтерфейсу
+        if ptr.left_just_pressed {
+            let mut handled = false;
+
+            if ws.context_menu.visible {
+                let cx = ws.context_menu.x;
+                let cy = ws.context_menu.y;
+                if ptr.x >= cx && ptr.x <= cx + 190 && ptr.y >= cy && ptr.y <= cy + 136 {
+                    let item = (ptr.y - cy) / 24;
+                    match item {
+                        0 => ws.active_tool = ToolWindowKind::Console,
+                        1 => ws.active_tool = ToolWindowKind::Disks,
+                        2 => ws.active_tool = ToolWindowKind::Browser,
+                        3 => ws.active_tool = ToolWindowKind::Tips,
+                        _ => {
+                            ws.main_desktop_os = None;
+                            for i in 0..3 {
+                                ws.os_wins[i].is_minimized = false;
+                                ws.os_wins[i].is_maximized = false;
+                            }
+                        }
+                    }
+                    handled = true;
+                }
+                ws.context_menu.visible = false;
+            }
+
+            if !handled && ws.active_tool != ToolWindowKind::None {
+                if ptr.x >= ws.tool_x + 410 && ptr.x <= ws.tool_x + 436 && ptr.y >= ws.tool_y && ptr.y <= ws.tool_y + 26 {
+                    ws.active_tool = ToolWindowKind::None;
+                    handled = true;
+                }
+            }
+
+            if !handled && ptr.y >= sh - 34 {
+                handled = true;
+                if ptr.x < 65 {
+                    ws.main_desktop_os = None;
+                    status = "DESKTOP: HUMSYS MULTI-OS WORKSPACE";
+                } else if ptr.x < 135 {
+                    ws.active_tool = ToolWindowKind::Disks;
+                } else if ptr.x < 215 {
+                    ws.active_tool = ToolWindowKind::Browser;
+                } else if ptr.x < 295 {
+                    ws.active_tool = ToolWindowKind::Console;
+                } else if ptr.x < 355 {
+                    ws.active_tool = ToolWindowKind::Tips;
+                } else if ptr.x < 425 {
+                    ws.os_wins[0].is_minimized = !ws.os_wins[0].is_minimized;
+                    active = 0;
+                } else if ptr.x < 480 {
+                    ws.os_wins[1].is_minimized = !ws.os_wins[1].is_minimized;
+                    active = 1;
+                } else if ptr.x < 540 {
+                    ws.os_wins[2].is_minimized = !ws.os_wins[2].is_minimized;
+                    active = 2;
+                }
+            }
+
+            if !handled {
+                let order = match active {
+                    0 =>,
+                    1 =>,
+                    _ =>,
+                };
+                for &idx in &order {
+                    let w_state = ws.os_wins[idx];
+                    if w_state.is_minimized || ws.main_desktop_os == Some(idx) {
+                        continue;
+                    }
+                    let (wx, wy, ww, wh) = if w_state.is_maximized {
+                        (8, 8, sw - 16, sh - 52)
+                    } else {
+                        (w_state.x, w_state.y, w_state.w, w_state.h)
+                    };
+
+                    if ptr.x >= wx && ptr.x <= wx + ww && ptr.y >= wy && ptr.y <= wy + wh {
+                        active = idx;
+                        if ptr.y <= wy + 26 {
+                            if ptr.x >= wx + ww - 24 {
+                                status = ws.toggle_main_desktop(idx);
+                            } else if ptr.x >= wx + ww - 44 {
+                                ws.os_wins[idx].is_maximized = !ws.os_wins[idx].is_maximized;
+                            } else if ptr.x >= wx + ww - 64 {
+                                ws.os_wins[idx].is_minimized = true;
+                            } else if !ws.os_wins[idx].is_maximized {
+                                ws.dragging_os = Some(idx);
+                                ws.drag_offset_x = ptr.x - wx;
+                                ws.drag_offset_y = ptr.y - wy;
+                            }
+                        } else if ptr.x >= wx + ww - 16 && ptr.y >= wy + wh - 16 && !ws.os_wins[idx].is_maximized {
+                            ws.resizing_os = Some(idx);
+                        } else if ptr.y >= wy + wh - 24 {
+                            let rel_x = ptr.x - wx;
+                            if rel_x < 85 {
+                                ws.active_tool = ToolWindowKind::Console;
+                            } else if rel_x < 155 {
+                                ws.active_tool = ToolWindowKind::Disks;
+                            } else if rel_x < 230 {
+                                ws.active_tool = ToolWindowKind::Browser;
+                            } else {
+                                status = ws.toggle_main_desktop(idx);
+                            }
+                        }
+                        break;
                     }
                 }
-                AndroidTouchEvent::TouchMove { x, y } => {
-                    if let Some((lx, ly)) = MouseToTouchBridge::map_to_window(x, y, and_rect.0, and_rect.1, and_rect.2, and_rect.3) {
-                        let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchSwipe { local_x: lx, local_y: ly });
-                        status = "ANDROID: FINGER SWIPE (LMB DRAG)";
-                    }
-                }
-                AndroidTouchEvent::TouchUp { x, y } => {
-                    if let Some((lx, ly)) = MouseToTouchBridge::map_to_window(x, y, and_rect.0, and_rect.1, and_rect.2, and_rect.3) {
-                        let _ = SyscallTranslator::handle_android_call(AndroidSyscall::InjectTouchUp { local_x: lx, local_y: ly });
-                        status = "ANDROID: FINGER RELEASED";
-                    }
-                }
-                AndroidTouchEvent::Hover { .. } => {}
             }
         }
 
         if redraw {
-            let active_target = match active {
-                0 => win_p,
-                1 => lin_p,
-                _ => and_p,
-            };
+            let active_target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
             let skin = ChameleonEngine::adapt_to_target(active_target);
-            let display_line = if console.current_input().is_empty() {
-                status
-            } else {
-                console.current_input()
-            };
             if let Ok((rw, rh)) = Compositor::render_desktop(
-                &wins,
-                display_line,
-                (touch.cursor_x as usize, touch.cursor_y as usize),
+                &ws,
+                active,
+                console.current_input(),
+                status,
+                (ptr.x, ptr.y),
                 skin,
-                &hud,
-                power.package_temp_celsius,
-                power.allowed_gpu_cap_percent,
                 eye_care.desktop_backdrop(),
             ) {
                 scaler.sync_resolution(rw, rh);
-                }
-                redraw = false;
             }
-
+            redraw = false;
+        }
         match input_ctrl.poll_key() {
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
                     "HOST [F12]: [0]HARMONY [3]SHIELD [4]OTA [1]EYE [2]NPU"
                 } else {
-                    "INTENT CONSOLE: TYPE PLAY / WORK / LOCK / HELP"
+                    "CONSOLE READY: TYPE PLAY / WORK / LOCK / TOUR"
                 };
                 redraw = true;
             }
             UserAction::AppTextChar(ch) => {
+                ws.active_tool = ToolWindowKind::Console;
                 console.push_char(ch);
                 redraw = true;
             }
             UserAction::SwitchWindow => {
                 console.clear();
                 active = (active + 1) % 3;
+                ws.os_wins[active].is_minimized = false;
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
                 AcousticThemePlayer::play_os_feedback(&beeper, target);
                 status = vswitch.route_packet(target);
@@ -357,12 +454,12 @@ fn main() -> Status {
                 match macros.active_macro {
                     AutomationMacro::StreamAndPlay => {
                         active = 0;
-                        wm.mode = LayoutMode::FocusTheater;
+                        ws.main_desktop_os = Some(0);
                         let _ = capture.capture_frame();
                     }
                     AutomationMacro::DeepFocusCoding => {
                         active = 1;
-                        wm.mode = LayoutMode::FocusTheater;
+                        ws.main_desktop_os = Some(1);
                         let _ = mixer.toggle_mute(win_p);
                     }
                     AutomationMacro::MorningBriefing => {
@@ -401,8 +498,7 @@ fn main() -> Status {
             }
             UserAction::TriggerAiBoost => {
                 let target = match active { 0 => win_p, 1 => lin_p, _ => and_p };
-                let is_max = wm.mode == LayoutMode::FocusTheater;
-                status = ai_boost.predict_next_boost(target, is_max);
+                status = ai_boost.predict_next_boost(target, ws.main_desktop_os.is_some());
                 redraw = true;
             }
             UserAction::ToggleCryptoSeal => {
@@ -418,7 +514,7 @@ fn main() -> Status {
                 redraw = true;
             }
             UserAction::ToggleWindowLayout => {
-                status = wm.toggle_layout();
+                status = ws.toggle_main_desktop(active);
                 redraw = true;
             }
             UserAction::InspectVfsPath => {
@@ -472,17 +568,20 @@ fn main() -> Status {
                 redraw = true;
             }
             UserAction::LaunchSelected => {
-                if let Some((cmd_out, intent)) = console.execute_if_not_empty(power.profile) {
+                if let Some((cmd_out, intent, open_tool)) = console.execute_if_not_empty(power.profile) {
                     status = cmd_out;
+                    if let Some(tool) = open_tool {
+                        ws.active_tool = tool;
+                    }
                     match intent {
                         HumanIntent::ActivateGamingRig => {
                             active = 0;
-                            wm.mode = LayoutMode::FocusTheater;
+                            ws.main_desktop_os = Some(0);
                             let _ = gamepad.sync_with_os(win_p);
                             beeper.emit_chime(1318);
                         }
                         HumanIntent::ActivateWorkSpace => {
-                            wm.mode = LayoutMode::SplitTrio;
+                            ws.main_desktop_os = None;
                             clipboard.copy_from_phantom(win_p, b"WORK_SYNC");
                         }
                         HumanIntent::ActivateVaultLock => {
@@ -514,7 +613,7 @@ fn main() -> Status {
             UserAction::ExitSystem => break,
             _ => {}
         }
-        boot::stall(20_000);
+        boot::stall(15_000);
     }
     Status::SUCCESS
 }
