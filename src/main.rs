@@ -323,12 +323,12 @@ fn main() -> Status {
             }
 
             if !handled {
-                let order = match active {
-                    0 =>,
-                    1 =>,
-                    _ =>,
+                let (o0, o1, o2) = match active {
+                    0 => (0, 1, 2),
+                    1 => (1, 0, 2),
+                    _ => (2, 1, 0),
                 };
-                for &idx in &order {
+                for idx in core::iter::once(o0).chain(core::iter::once(o1)).chain(core::iter::once(o2)) {
                     let w_state = ws.os_wins[idx];
                     if w_state.is_minimized || ws.main_desktop_os == Some(idx) {
                         continue;
