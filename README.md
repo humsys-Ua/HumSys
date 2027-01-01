@@ -1,99 +1,72 @@
-# 🦎 HumSys OS v20.0.0 — Human Chameleon System (Sovereign Core)
+# 🦎 HumSys OSforOS — Operating System for Operating Systems
 
 ![Build Status](https://github.com)
-![Version](https://shields.io)
+![Edition](https://shields.io)
 ![Modules](https://shields.io)
 ![Language](https://shields.io)
 
-**HumSys** (*Human Chameleon System* — **«Система-хамелеон для людини»**) — це ексклюзивна модульна операційна система нового покоління, написана повністю мовою **Rust** (`#![no_std]`) для прямого запуску поверх UEFI/BIOS.
+**HumSys OSforOS** (*Human Chameleon System — Operating System for Operating Systems*) — це ексклюзивна модульна операційна система нового покоління, написана повністю мовою **Rust** (`#![no_std]`) для прямого запуску поверх UEFI/BIOS.
 
-Як справжній хамелеон, **HumSys** розуміє наміри людини, підтверджує власника за поведінковою біометрією, адаптується до роздільної здатності будь-якого дисплея (`800×600` .. `4K`) та часу доби, сканує залізо (`CPUID`) і накопичувачі (`GPT`), встановлює драйвери, підтягує бібліотеки, розпізнає формат будь-якого запущеного файлу (`.exe`, `ELF`, `.dex`), керує кількома моніторами, геймпадами й тачскріном Android і перекладає всі команди до обладнання єдиною мовою мікроядра Rust.
-
----
-
-## 🏗️ Повна архітектура мікроядра (55 модулів у `src/`)
-
-### 👑 Координація, Інтелект та Мімікрія
-1. **`src/main.rs`** — точка входу UEFI, ініціалізація 55 підсистем та головний інтерактивний цикл (Event Loop).
-2. **`src/sovereign_core.rs`** — центральний координатор суверенного ядра (`SovereignMasterCore`) і режим повної гармонії.
-3. **`src/chameleon.rs`** — двигун візуальної мімікрії (`ChameleonEngine`), що перемикає колір і профіль ядра під активну ОС.
-4. **`src/neural_command.rs`** — парсер природних намірів людини (`PLAY`, `WORK`, `LOCK`), що активує комплексні сценарії.
-5. **`src/neural_accelerator.rs`** — локальний нейронний співпроцесор (`LocalNeuralEngine` / NPU & AVX-512).
-6. **`src/ai_predictor.rs`** — предиктивний оптимізатор навантаження (`AiWorkloadPredictor`) для прогріву кешу шейдерів.
-7. **`src/ai_watchdog.rs`** — автономний спостерігач (`AutonomousWatchdog`), який у фоні балансує черги IPC та пісочниці RAM.
-8. **`src/workspaces.rs` та `src/welcome_tour.rs`** — менеджер робочих сцен (*Pro Gaming*, *Creator Studio*, *Stealth Travel*) та інтерактивний гід.
-
-### ⚙️ Ядро, Безпека та Виконання коду
-9. **`src/scanner.rs`** — аналізатор сигнатур (`Magic Numbers`) для Windows (`MZ/PE`), Linux (`ELF`), Android (`DEX`) та модулів (`HUM`).
-10. **`src/loader.rs` та `src/fs.rs`** — сканер накопичувачів (`SimpleFileSystem`) та парсер 64-бітних заголовків PE/ELF.
-11. **`src/gpt_storage.rs`** — парсер таблиці розділів диска GUID Partition Table (`EFI PART` / LBA 1).
-12. **`src/vm_executor.rs`** — ізольований виконавець машинних інструкцій x86_64 (`SandboxExecutor`) із регістрами CPU.
-13. **`src/ipc.rs`** — єдина шина обміну даними (`RustOrchestrator`) із квотованим «Швидкісним тунелем» (`TurboTunnel`).
-14. **`src/syscalls.rs`** — перекладач системних викликів (`Win32/DXGI`, `POSIX/DRM`, `Android Touch`) у команди Rust IPC.
-15. **`src/memory.rs`** — менеджер ізольованої пам'яті (`MemoryManager`), що нарізає герметичні пісочниці RAM.
-16. **`src/scheduler.rs`** — багатозадачний планувальник процесора (`TaskScheduler`) із пріоритетами.
-17. **`src/selftest.rs` та `src/crash_guard.rs`** — передстартова самодіагностика (`POST`) та аварійна «Чорна скринька» ядра.
-18. **`src/bio_auth.rs` та `src/focus_shield.rs`** — поведінкова біометрія власника (`HumanBioAuth`) та щит концентрації (*Do Not Disturb*).
-19. **`src/crypto_vault.rs` та `src/snapshot_firewall.rs`** — апаратний крипто-сейф (`Zero-Trust Sealing`), брандмауер та зліпки стану.
-20. **`src/ota_updater.rs`** — атомарний двигун оновлення ядра із підтримкою слотів `A/B` без зупинки системи.
-
-### 🔌 Драйвери, Мережа, Живлення та Міграція
-21. **`src/hw_provisioner.rs`** — детектор обладнання (`x86_64 CPUID`), генератор маніфесту драйверів та авто-інсталятор.
-22. **`src/drivers.rs`** — реєстр примар драйверів (`.sys`, `.ko`, `.so`) із миттєвим самолікуванням (`Self-Healing`).
-23. **`src/pkg_fetcher.rs`** — менеджер швидкого завантаження бібліотек (`DirectX/Win32`, `POSIX/Vulkan`, `Android ART`).
-24. **`src/plugin_bus.rs`** — шина гарячого підключення плагінів ядра (`.hmod`: *AI FrameGen*, *Stealth VPN*, *Anti-Cheat*).
-25. **`src/usb_hotplug.rs` та `src/wireless_mesh.rs`** — детектор гарячого підключення USB та бездротовий міст `Bluetooth LE / Wi-Fi Direct`.
-26. **`src/tcp_stack.rs` та `src/bridge_services.rs`** — мережевий стек `IPv4/TCP/UDP`, віртуальний комутатор та спільний буфер обміну.
-27. **`src/cloud_sync.rs` та `src/vfs_bridge.rs`** — міграція профілю між ПК та єдина віртуальна файлова система (`VFS`).
-28. **`src/power_thermal.rs`, `src/battery_health.rs` та `src/sleep_state.rs`** — термозахист GPU, збереження батареї (ліміт 80%) та миттєвий сон (`Hybrid Standby`).
-29. **`src/rtc_clock.rs`, `src/hardware_beep.rs` та `src/sound_themes.rs`** — годинник материнської плати (`CMOS RTC`) та поліфонічний синтезатор через порти `x86_64 PIT 8254`.
-
-### 🎨 Адаптивна Графіка, Аудіо та Пристрої Вводу
-30. **`src/graphics.rs`, `src/font.rs` та `src/ui_widgets.rs`** — графічний композитор (`UEFI GOP`), шрифт 8×8, логотипи ОС та шкали ресурсів.
-31. **`src/display_scaler.rs` та `src/multi_display.rs`** — автоматичний масштабувальник координат (`800×600`..`4K`) та контролер кількох моніторів.
-32. **`src/eye_comfort.rs`** — адаптивний захист зору (*Daylight Crisp* / *Night Warmth Blue-Light Shield*).
-33. **`src/window_manager.rs` та `src/app_dock.rs`** — динамічний віконний менеджер (*Split Trio* / *Focus Theater*) та єдиний лаунчер.
-34. **`src/telemetry_hud.rs` та `src/screen_capture.rs`** — оверлей телеметрії (`Live HUD`) та захоплювач скріншотів фреймбуфера.
-35. **`src/sys_console.rs`, `src/input.rs` та `src/macro_engine.rs`** — жива консоль команд/намірів, захищений ввід та двигун макросів.
-36. **`src/touch_bridge.rs`, `src/gesture_pad.rs` та `src/gamepad_bridge.rs`** — міст `Mouse -> Android Touch`, жестова навігація (`RMB`) та міст геймпадів.
-37. **`src/audio_mixer.rs`** — апаратний аудіомікшер із розумним приглушенням фонових потоків (`Auto-Ducking`).
+**HumSys OSforOS** створена для людини: вона зустрічає власника графічним екраном завантаження, підтримує **плаваючі вікна (перетягування, зміну розміру, згортання та розгортання будь-якої ОС на весь екран як Головного робочого столу)**, використовує **подвійну буферизацію без блимання**, контекстне меню правої кнопки миші (`RMB`), окремі утиліти (*Диски*, *Браузер бібліотек*, *Консоль*, *Поради*) та поєднує середовища **Windows (PE)**, **Linux (ELF)** та **Android (DEX)** поверх єдиного мікроядра.
 
 ---
 
-## ⌨️ Керування, наміри та гарячі клавіші
+## ✨ Ключові можливості інтерфейсу та ядра
 
-* **Природні наміри в консолі (просто наберіть слово + `Enter`):**
-  * `PLAY` (або `GAME`) — розгортає Windows на максимум, синхронізує геймпад XInput і подає звуковий акорд.
-  * `WORK` (або `STUDIO`) — вмикає режим 3 вікон у ряд та синхронізує буфер обміну.
-  * `LOCK` (або `SAFE`) — запечатує криптографічний сейф пам'яті.
-  * `TOUR` (або `TIP`) — персональні підказки швидкого старту від гіда.
-  * `HELP` / `STATUS` / `INFO` / `SAVE` / `CLEAN` — системна діагностика та збереження конфігурації `HUMSYS.CFG`.
-* **`F1`, `Стрілки Вліво / Вправо` або `Правий клік миші (RMB)`** — перемикання активної ОС та мімікрія панелі «Хамелеон».
-* **`Enter` (при порожньому рядку)** — виконання машинного коду у віртуальному процесорі (`VM Executor`) обраної Примари.
-* **`Ліва кнопка миші (у вікні Android)`** — працює як палець на тачскрині (клік = дотик, ведення із затиснутою ЛКМ = свайп).
-* **`F12` (Системний ключ ядра / Host Key)** — активує одноразовий пульт керування:
-  * **`0`** — режим повної гармонії всіх 55 модулів (*Sovereign Harmony*).
-  * **`1`** — денний / нічний захист зору (*Eye-Care*).
-  * **`2`** — локальний ШІ-прискорювач (*Neural NPU*).
-  * **`3`** — щит концентрації (*Focus Shield / Do Not Disturb*).
-  * **`4`** — перевірка слотів оновлення ядра (*OTA A/B*).
-  * **`Y`** / **`Q`** / **`Z`** / **`X`** / **`J`** — Wi-Fi Direct, ліміт батареї 80%, гібридний сон, USB Hot-Plug, макроси.
-  * **`O`** / **`H`** / **`N`** / **`B`** / **`R`** / **`G`** / **`A`** / **`K`** / **`E`** / **`T`** / **`W`** — мульти-монітори, біометрія, TCP/IP, сцени, скріншот, геймпад, AI Boost, крипто-сейф, плагіни, HUD, розкладка вікон.
+* **Графічний екран завантаження (`BootSplashScreen`):** фірмова заставка `HUMSYS OSFOROS` із плавною шкалою ініціалізації модулів ще до старту робочого столу.
+* **Нульове блимання (`Offscreen Double Buffering`):** кожен кадр збирається в пам'яті та виводиться на екран одним атомарним викликом `BltOp::BufferToVideo`.
+* **Вільні вікна (`Floating Windows`):**
+  * Перетягування вікон за заголовок лівою кнопкою миші.
+  * Зміна розміру вікна за правий нижній кут.
+  * Три кнопки керування у заголовку кожного вікна: **`_`** (згорнути на панель), **`+`** (розтягнути/зменшити), **`*`** (зробити обрану ОС Головним робочим столом на весь екран).
+* **Особисті та спільна панелі керування:** кожне вікно має власну нижню панель (`[CONSOLE]`, `[DISKS]`, `[BROWSER]`, `[OS]`), а внизу екрана розташована головна панель керування з ярликами та згорнутими ОС (`[HOME]`, `[DISKS]`, `[BROWSER]`, `[CONSOLE]`, `[TIPS]`, `[WIN]`, `[LIN]`, `[AND]`).
+* **Контекстне меню (`RMB`):** правий клік миші у будь-якій точці екрана відкриває швидке меню доступу до Консолі, Дисків, Браузера бібліотек, Усіх порад та відновлення вікон.
+* **Абсолютна точність курсора:** нативна підтримка `EFI_ABSOLUTE_POINTER_PROTOCOL` (`usb-tablet` у QEMU та тачпади ноутбуків) із резервним `SimplePointer` та автоматичним масштабуванням під будь-який дисплей (`800×600` .. `4K`).
+* **Безперервна робота:** апаратний Watchdog Timer UEFI автоматично вимикається при старті, виключаючи самовільні перезавантаження.
 
 ---
 
-## 💻 Запуск `hum_sys.efi` на ПК або в QEMU
+## 🏗️ Архітектура мікроядра (57 модулів у `src/`)
 
-1. Зайдіть у вкладку **[Actions](https://github.com)**, відкрийте останню зелену збірку та завантажте архів **`HumSys-Sovereign-UEFI-v20.0.0`**.
-2. Розпакуйте файл `hum_sys.efi` та перейменуйте його на **`BOOTX64.EFI`**.
+### 🖥️ Віконний простір, Графіка та Ввід
+1. **`src/main.rs`** — точка входу UEFI, вимкнення таймера перезавантаження, запуск заставки та головний цикл подій.
+2. **`src/boot_splash.rs`** — графічний екран запуску `HumSys OSforOS`.
+3. **`src/desktop_apps.rs`** — керування вільними вікнами, режимом Головної ОС, контекстним меню `RMB` та службовими вікнами.
+4. **`src/graphics.rs`, `src/font.rs` та `src/ui_widgets.rs`** — композитор із подвійною буферизацією, витончений шрифт 8×8, іконки ОС та шкали ресурсів.
+5. **`src/touch_bridge.rs` та `src/gesture_pad.rs`** — гібридний драйвер вказівника (`EFI_ABSOLUTE_POINTER_PROTOCOL` + `SimplePointer`) та жестова навігація.
+6. **`src/display_scaler.rs` та `src/multi_display.rs`** — адаптивне масштабування екрана (`800×600`..`4K`) та мульти-моніторна матриця.
+7. **`src/eye_comfort.rs`** — денний та нічний фільтр захисту зору (*Night Warmth Blue-Light Shield*).
+8. **`src/sys_console.rs`, `src/input.rs` та `src/welcome_tour.rs`** — віконна консоль намірів, контролер клавіатури та інтерактивний гід.
 
-### Варіант А: Віртуальна машина QEMU
-Покладіть `BOOTX64.EFI` у папку `esp/EFI/BOOT/` та виконайте команду:
-```bash
-qemu-system-x86_64 -bios OVMF.fd -drive format=raw,file=fat:rw:esp
+### 🧠 Інтелект, Автономія та Мімікрія
+9. **`src/sovereign_core.rs` та `src/chameleon.rs`** — координатор 57 модулів (`Harmony Mode`) та двигун мімікрії «Хамелеон».
+10. **`src/neural_command.rs` та `src/neural_accelerator.rs`** — розпізнавач намірів людини (`PLAY`, `WORK`, `LOCK`) та локальний ШІ-співпроцесор (`NPU`).
+11. **`src/ai_predictor.rs`, `src/ai_watchdog.rs` та `src/macro_engine.rs`** — предиктивний оптимізатор, фоновий балансувальник RAM/IPC та двигун макросів.
+12. **`src/workspaces.rs` та `src/focus_shield.rs`** — розумні робочі сцени та щит концентрації (*Do Not Disturb*).
+
+### ⚙️ Ядро, Безпека, Мережа та Залізо
+13. **`src/scanner.rs`, `src/loader.rs`, `src/fs.rs` та `src/gpt_storage.rs`** — розпізнавання `MZ/PE`, `ELF`, `DEX`, читання дисків та парсер розділів `GPT`.
+14. **`src/vm_executor.rs`, `src/ipc.rs` та `src/syscalls.rs`** — ізольований процесор `x86_64`, шина `TurboTunnel` та перекладач системних викликів.
+15. **`src/memory.rs`, `src/scheduler.rs` та `src/selftest.rs`** — пісочниці RAM, планувальник пріоритетів CPU та передстартова діагностика `POST`.
+16. **`src/bio_auth.rs`, `src/crypto_vault.rs`, `src/snapshot_firewall.rs`, `src/crash_guard.rs` та `src/ota_updater.rs`** — біометрія власника, крипто-сейф, брандмауер, чорна скринька та оновлення `A/B`.
+17. **`src/hw_provisioner.rs`, `src/drivers.rs`, `src/pkg_fetcher.rs` та `src/plugin_bus.rs`** — детектор `CPUID`, драйвери-примари, завантажувач бібліотек та плагіни `.hmod`.
+18. **`src/tcp_stack.rs`, `src/bridge_services.rs`, `src/cloud_sync.rs` та `src/vfs_bridge.rs`** — стек `TCP/IP`, мережевий комутатор, спільний буфер обміну та єдина `VFS`.
+19. **`src/usb_hotplug.rs`, `src/wireless_mesh.rs`, `src/gamepad_bridge.rs` та `src/audio_mixer.rs`** — `USB Hot-Plug`, `Wi-Fi Direct / BT`, міст геймпадів та аудіомікшер.
+20. **`src/power_thermal.rs`, `src/battery_health.rs`, `src/sleep_state.rs`, `src/rtc_clock.rs`, `src/hardware_beep.rs` та `src/sound_themes.rs`** — термозахист, ліміт батареї 80%, гібридний сон, годинник `CMOS RTC` та синтезатор `PIT 8254`.
+
+---
+
+## 💻 Запуск `HumSys OSforOS` на ПК або в QEMU
+
+1. Зайдіть у вкладку **[Actions](https://github.com)**, відкрийте останню зелену збірку та завантажте архів **`HumSys-OSforOS-UEFI`**.
+2. Розпакуйте `hum_sys.efi` та перейменуйте його на **`BOOTX64.EFI`** у папку `esp/EFI/BOOT/`.
+
+### Запуск у QEMU (Windows 10 / 11 із підтримкою курсора та звуку):
+```powershell
+& "C:\Program Files\qemu\qemu-system-x86_64.exe" -drive if=pflash,format=raw,readonly=on,file="edk2-x86_64-code.fd" -m 512M -drive format=raw,file=fat:rw:esp -usb -device usb-tablet -audiodev dsound,id=snd0 -machine pcspk-audiodev=snd0
 ```
 
-### Варіант Б: Завантаження з USB-флешки на реальному ПК
+### Запуск на реальному ноутбуці / ПК з USB-флешки:
 1. Відформатуйте флешку у **FAT32** та створіть шлях `EFI\BOOT\BOOTX64.EFI`.
 2. У BIOS вимкніть **Secure Boot** та оберіть завантаження з флешки через Boot Menu.
 
