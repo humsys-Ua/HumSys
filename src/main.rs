@@ -33,6 +33,7 @@ mod ipc;
 mod loader;
 mod macro_engine;
 mod memory;
+mod modern_gfx;
 mod multi_display;
 mod neural_accelerator;
 mod neural_command;
@@ -67,9 +68,7 @@ mod workspaces;
 use ai_predictor::AiWorkloadPredictor;
 use ai_watchdog::AutonomousWatchdog;
 use app_dock::UnifiedAppDock;
-use app_registry::AppTargetOs;
-use ntfs_reader::NtfsVolumeNavigator;
-use app_registry::AppPackageManager;
+use app_registry::{AppPackageManager, AppTargetOs};
 use audio_mixer::RustAudioMixer;
 use battery_health::SmartBatteryGuard;
 use bio_auth::HumanBioAuth;
@@ -96,6 +95,7 @@ use memory::MemoryManager;
 use multi_display::MultiDisplayController;
 use neural_accelerator::LocalNeuralEngine;
 use neural_command::HumanIntent;
+use ntfs_reader::NtfsVolumeNavigator;
 use ota_updater::AtomicOtaUpdater;
 use pkg_fetcher::LibraryFetcher;
 use plugin_bus::PluginExtensionBus;
@@ -123,16 +123,11 @@ use workspaces::SmartWorkspaceManager;
 #[entry]
 fn main() -> Status {
     uefi::helpers::init().expect("UEFI init failed");
-
-    // Вимикаємо 5-хвилинний апаратний Watchdog Timer UEFI (більше ніяких авто-перезавантажень!)
     let _ = boot::set_watchdog_timer(0, 0x10000, None);
-
-    // Показуємо графічний екран завантаження HumSys OSforOS
     BootSplashScreen::show_boot_sequence();
 
     let mut provisioner = HardwareProvisioner::scan_hardware();
     let beeper = HardwareAcousticSignaler::new();
-
     let mut gpt = GptPartitionScanner::new();
     let _ = gpt.scan_lba1_header(b"EFI PART\0\0\0\0");
 
@@ -156,7 +151,6 @@ fn main() -> Status {
     let win_m = mem.allocate_sandbox(win_p, 512, true).unwrap();
     let lin_m = mem.allocate_sandbox(lin_p, 128, false).unwrap();
     let and_m = mem.allocate_sandbox(and_p, 256, false).unwrap();
-
     let _ = provisioner.install_all_drivers(&mut drv, win_m.id, lin_m.id, and_m.id);
 
     let mut fetcher = LibraryFetcher::new();
@@ -169,6 +163,7 @@ fn main() -> Status {
     let _ = pkg_mgr.scan_real_disks();
     let mut ntfs_nav = NtfsVolumeNavigator::new();
     let _ = ntfs_nav.scan_all_block_devices();
+
     let mut ws = WindowWorkspaceState::new();
     let vfs = UnifiedVfsBridge::new();
     let mut watchdog = AutonomousWatchdog::new();
@@ -216,7 +211,6 @@ fn main() -> Status {
 
     let mut power = PowerThermalController::new();
     let _ = power.update_thermal(58);
-
     let mut vault = SecuritySnapshotEngine::new();
     let _ = vault.inspect_policy(win_p, true);
 
@@ -233,7 +227,8 @@ fn main() -> Status {
 
     let mut active: usize = 0;
     let mut redraw = true;
-    let mut status = "HUMSYS OSFOROS READY — RMB FOR MENU, DRAG WINDOWS TO MOVE";
+    let mut status = "HUMSYS OSFOROS — MULTI-WINDOW READY";
+
     loop {
         let _ = cpu.schedule_tick();
         if let Some(opt_msg) = watchdog.pulse() {
@@ -250,16 +245,20 @@ fn main() -> Status {
             redraw = true;
         }
 
-        // Правий клік миші (RMB) -> контекстне меню
         if ptr.right_just_pressed {
             ws.context_menu.visible = true;
-            ws.context_menu.x = ptr.x.min(sw - 195);
+            ws.context_menu.x = ptr.x.min(sw - 198);
             ws.context_menu.y = ptr.y.min(sh - 175);
         }
 
-        // Перетягування або зміна розміру вікна при затиснутій ЛКМ
+        // Перетягування або зміна розміру вікон ОС чи службових вікон
         if ptr.left_down {
-            if let Some(d_idx) = ws.dragging_os {
+            if let Some(t_slot) = ws.dragging_tool {
+                if let Some(ref mut twin) = ws.tool_wins[t_slot] {
+                    twin.x = (ptr.x - ws.drag_offset_x).clamp(0, sw - 120);
+                    twin.y = (ptr.y - ws.drag_offset_y).clamp(0, sh - 80);
+                }
+            } else if let Some(d_idx) = ws.dragging_os {
                 ws.os_wins[d_idx].x = (ptr.x - ws.drag_offset_x).clamp(0, sw - 120);
                 ws.os_wins[d_idx].y = (ptr.y - ws.drag_offset_y).clamp(0, sh - 80);
             } else if let Some(r_idx) = ws.resizing_os {
@@ -269,24 +268,25 @@ fn main() -> Status {
         }
 
         if ptr.left_just_released {
+            ws.dragging_tool = None;
             ws.dragging_os = None;
             ws.resizing_os = None;
         }
 
-        // Обробка кліків ЛКМ по елементах інтерфейсу
         if ptr.left_just_pressed {
             let mut handled = false;
 
+            // 1. Клік у контекстному меню RMB
             if ws.context_menu.visible {
                 let cx = ws.context_menu.x;
                 let cy = ws.context_menu.y;
-                if ptr.x >= cx && ptr.x <= cx + 190 && ptr.y >= cy && ptr.y <= cy + 136 {
+                if ptr.x >= cx && ptr.x <= cx + 194 && ptr.y >= cy && ptr.y <= cy + 138 {
                     let item = (ptr.y - cy) / 24;
                     match item {
-                        0 => ws.active_tool = ToolWindowKind::Console,
-                        1 => ws.active_tool = ToolWindowKind::Disks,
-                        2 => ws.active_tool = ToolWindowKind::Browser,
-                        3 => ws.active_tool = ToolWindowKind::Tips,
+                        0 => ws.open_or_focus_tool(ToolWindowKind::Console),
+                        1 => ws.open_or_focus_tool(ToolWindowKind::Disks),
+                        2 => ws.open_or_focus_tool(ToolWindowKind::Browser),
+                        3 => ws.open_or_focus_tool(ToolWindowKind::Tips),
                         _ => {
                             ws.main_desktop_os = None;
                             for i in 0..3 {
@@ -300,80 +300,96 @@ fn main() -> Status {
                 ws.context_menu.visible = false;
             }
 
-                        if !handled && ws.active_tool != ToolWindowKind::None {
-                if ptr.x >= ws.tool_x + 430 && ptr.x <= ws.tool_x + 456 && ptr.y >= ws.tool_y && ptr.y <= ws.tool_y + 26 {
-                    ws.active_tool = ToolWindowKind::None;
-                    handled = true;
-                } else if ws.active_tool == ToolWindowKind::Disks {
-                    if ptr.x >= ws.tool_x + 14 && ptr.x <= ws.tool_x + 210 && ptr.y >= ws.tool_y + 185 && ptr.y <= ws.tool_y + 215 {
-                        status = ntfs_nav.scan_all_block_devices();
-                        let _ = pkg_mgr.scan_real_disks();
-                        handled = true;
-                    } else if ptr.x >= ws.tool_x + 14 && ptr.x <= ws.tool_x + 440 && ptr.y >= ws.tool_y + 34 && ptr.y <= ws.tool_y + 180 {
-                        let row = ((ptr.y - (ws.tool_y + 34)) / 24) as usize;
-                        if let Some(app_tag) = ntfs_nav.open_entry(row) {
-                            ws.active_tool = pkg_mgr.install_by_tag(app_tag);
-                            status = pkg_mgr.last_action_msg;
-                        } else {
-                            status = ntfs_nav.status_msg;
-                        }
-                        handled = true;
-                    }
-                } else if ws.active_tool == ToolWindowKind::Browser
-                    && ptr.x >= ws.tool_x + 10
-                    && ptr.x <= ws.tool_x + 445
-                    && ptr.y >= ws.tool_y + 34
-                    && ptr.y <= ws.tool_y + 195
-                {
-                    let row = ((ptr.y - (ws.tool_y + 34)) / 26) as usize;
-                    if let Some(win_kind) = pkg_mgr.handle_row_click(row) {
-                        ws.active_tool = win_kind;
-                    }
-                    status = pkg_mgr.last_action_msg;
-                    handled = true;
+            // 2. Клік по відкритих багатовіконних утилітах/програмах (спочатку активне вікно у фокусі, потім інші)
+            if !handled {
+                let mut check_order = [99usize; 6];
+                let mut count = 0usize;
+                if let Some(f) = ws.focused_tool {
+                    check_order[count] = f;
+                    count += 1;
                 }
-            }
+                for s in 0..6 {
+                    if ws.focused_tool != Some(s) && ws.tool_wins[s].is_some() {
+                        check_order[count] = s;
+                        count += 1;
+                    }
+                }
 
-            // Клік по графічних плитках програм на робочому столі Головної ОС
-            if !handled && ws.main_desktop_os.is_some() && ptr.y >= 24 && ptr.y <= 78 && ptr.x >= 24 {
-                if let Some(m_idx) = ws.main_desktop_os {
-                    let target_os = match m_idx {
-                        0 => AppTargetOs::Windows,
-                        1 => AppTargetOs::Linux,
-                        _ => AppTargetOs::Android,
-                    };
-                    let slot = ((ptr.x - 24) / 72) as usize;
-                    let mut count = 0usize;
-                    for i in 0..6 {
-                        let app = pkg_mgr.apps[i];
-                        if app.os == target_os && app.is_installed {
-                            if count == slot {
-                                ws.active_tool = app.window_kind;
-                                status = app.name;
-                                handled = true;
+                for k in 0..count {
+                    let slot = check_order[k];
+                    if let Some(mut twin) = ws.tool_wins[slot] {
+                        if ptr.x >= twin.x && ptr.x <= twin.x + twin.w && ptr.y >= twin.y && ptr.y <= twin.y + twin.h {
+                            ws.focused_tool = Some(slot);
+                            handled = true;
+
+                            // Кнопка закриття [X]
+                            if ptr.x >= twin.x + twin.w - 28 && ptr.y <= twin.y + 26 {
+                                ws.close_tool(slot);
                                 break;
                             }
-                            count += 1;
+                            // Перетягування вікна за заголовок
+                            if ptr.y <= twin.y + 26 {
+                                ws.dragging_tool = Some(slot);
+                                ws.drag_offset_x = ptr.x - twin.x;
+                                ws.drag_offset_y = ptr.y - twin.y;
+                                break;
+                            }
+
+                            if twin.kind == ToolWindowKind::Disks {
+                                if ptr.x >= twin.x + 14 && ptr.x <= twin.x + 210 && ptr.y >= twin.y + 185 && ptr.y <= twin.y + 215 {
+                                    status = ntfs_nav.scan_all_block_devices();
+                                    let _ = pkg_mgr.scan_real_disks();
+                                } else if ptr.y >= twin.y + 34 && ptr.y <= twin.y + 180 {
+                                    let row = ((ptr.y - (twin.y + 34)) / 24) as usize;
+                                    if row < ntfs_nav.entry_count {
+                                        twin.selected_row = row;
+                                        ws.tool_wins[slot] = Some(twin);
+                                        if let Some(app_tag) = ntfs_nav.open_entry(row) {
+                                            let new_kind = pkg_mgr.install_by_tag(app_tag);
+                                            ws.open_or_focus_tool(new_kind);
+                                            status = pkg_mgr.last_action_msg;
+                                        } else {
+                                            if let Some(ref mut w_upd) = ws.tool_wins[slot] {
+                                                w_upd.selected_row = 0;
+                                            }
+                                            status = ntfs_nav.status_msg;
+                                        }
+                                    }
+                                }
+                            } else if twin.kind == ToolWindowKind::Browser
+                                && ptr.y >= twin.y + 34
+                                && ptr.y <= twin.y + 195
+                            {
+                                let row = ((ptr.y - (twin.y + 34)) / 26) as usize;
+                                if row < 6 {
+                                    twin.selected_row = row;
+                                    ws.tool_wins[slot] = Some(twin);
+                                    if let Some(win_kind) = pkg_mgr.handle_row_click(row) {
+                                        ws.open_or_focus_tool(win_kind);
+                                    }
+                                    status = pkg_mgr.last_action_msg;
+                                }
+                            }
+                            break;
                         }
                     }
                 }
             }
 
-
-
+            // 3. Клік по головній нижній панелі керування
             if !handled && ptr.y >= sh - 34 {
                 handled = true;
                 if ptr.x < 65 {
                     ws.main_desktop_os = None;
                     status = "DESKTOP: HUMSYS MULTI-OS WORKSPACE";
                 } else if ptr.x < 135 {
-                    ws.active_tool = ToolWindowKind::Disks;
+                    ws.open_or_focus_tool(ToolWindowKind::Disks);
                 } else if ptr.x < 215 {
-                    ws.active_tool = ToolWindowKind::Browser;
+                    ws.open_or_focus_tool(ToolWindowKind::Browser);
                 } else if ptr.x < 295 {
-                    ws.active_tool = ToolWindowKind::Console;
+                    ws.open_or_focus_tool(ToolWindowKind::Console);
                 } else if ptr.x < 355 {
-                    ws.active_tool = ToolWindowKind::Tips;
+                    ws.open_or_focus_tool(ToolWindowKind::Tips);
                 } else if ptr.x < 425 {
                     ws.os_wins[0].is_minimized = !ws.os_wins[0].is_minimized;
                     active = 0;
@@ -386,6 +402,32 @@ fn main() -> Status {
                 }
             }
 
+            // 4. Клік по іконках програм на робочому столі Головної ОС
+            if !handled && ws.main_desktop_os.is_some() && ptr.y >= 20 && ptr.y <= 88 && ptr.x >= 24 {
+                if let Some(m_idx) = ws.main_desktop_os {
+                    let target_os = match m_idx {
+                        0 => AppTargetOs::Windows,
+                        1 => AppTargetOs::Linux,
+                        _ => AppTargetOs::Android,
+                    };
+                    let slot = ((ptr.x - 24) / 78) as usize;
+                    let mut count = 0usize;
+                    for i in 0..6 {
+                        let app = pkg_mgr.apps[i];
+                        if app.os == target_os && app.is_installed {
+                            if count == slot {
+                                ws.open_or_focus_tool(app.window_kind);
+                                status = app.name;
+                                handled = true;
+                                break;
+                            }
+                            count += 1;
+                        }
+                    }
+                }
+            }
+
+            // 5. Клік по вікнах ОС
             if !handled {
                 let (o0, o1, o2) = match active {
                     0 => (0, 1, 2),
@@ -422,13 +464,32 @@ fn main() -> Status {
                         } else if ptr.y >= wy + wh - 24 {
                             let rel_x = ptr.x - wx;
                             if rel_x < 85 {
-                                ws.active_tool = ToolWindowKind::Console;
+                                ws.open_or_focus_tool(ToolWindowKind::Console);
                             } else if rel_x < 155 {
-                                ws.active_tool = ToolWindowKind::Disks;
+                                ws.open_or_focus_tool(ToolWindowKind::Disks);
                             } else if rel_x < 230 {
-                                ws.active_tool = ToolWindowKind::Browser;
+                                ws.open_or_focus_tool(ToolWindowKind::Browser);
                             } else {
                                 status = ws.toggle_main_desktop(idx);
+                            }
+                        } else if ptr.y >= wy + 34 && ptr.y <= wy + 96 {
+                            let target_os = match idx {
+                                0 => AppTargetOs::Windows,
+                                1 => AppTargetOs::Linux,
+                                _ => AppTargetOs::Android,
+                            };
+                            let icon_slot = ((ptr.x - (wx + 12)).max(0) / 68) as usize;
+                            let mut c_idx = 0usize;
+                            for i in 0..6 {
+                                let app = pkg_mgr.apps[i];
+                                if app.os == target_os && app.is_installed {
+                                    if c_idx == icon_slot {
+                                        ws.open_or_focus_tool(app.window_kind);
+                                        status = app.name;
+                                        break;
+                                    }
+                                    c_idx += 1;
+                                }
                             }
                         }
                         break;
@@ -456,6 +517,31 @@ fn main() -> Status {
             redraw = false;
         }
         match input_ctrl.poll_key() {
+            UserAction::ListUp => {
+                if let Some(slot) = ws.focused_tool {
+                    if let Some(ref mut twin) = ws.tool_wins[slot] {
+                        if twin.selected_row > 0 {
+                            twin.selected_row -= 1;
+                            redraw = true;
+                        }
+                    }
+                }
+            }
+            UserAction::ListDown => {
+                if let Some(slot) = ws.focused_tool {
+                    if let Some(ref mut twin) = ws.tool_wins[slot] {
+                        let max_rows = match twin.kind {
+                            ToolWindowKind::Disks => ntfs_nav.entry_count,
+                            ToolWindowKind::Browser => 6,
+                            _ => 0,
+                        };
+                        if twin.selected_row + 1 < max_rows {
+                            twin.selected_row += 1;
+                            redraw = true;
+                        }
+                    }
+                }
+            }
             UserAction::ToggleSystemOverlay => {
                 console.clear();
                 status = if input_ctrl.system_command_mode {
@@ -466,7 +552,9 @@ fn main() -> Status {
                 redraw = true;
             }
             UserAction::AppTextChar(ch) => {
-                ws.active_tool = ToolWindowKind::Console;
+                if ws.top_tool_kind() != ToolWindowKind::AppTerminal {
+                    ws.open_or_focus_tool(ToolWindowKind::Console);
+                }
                 console.push_char(ch);
                 redraw = true;
             }
@@ -634,10 +722,33 @@ fn main() -> Status {
                 redraw = true;
             }
             UserAction::LaunchSelected => {
-                if let Some((cmd_out, intent, open_tool)) = console.execute_if_not_empty(power.profile) {
+                let top_kind = ws.top_tool_kind();
+                if console.current_input().is_empty() && (top_kind == ToolWindowKind::Disks || top_kind == ToolWindowKind::Browser) {
+                    if let Some(slot) = ws.focused_tool {
+                        if let Some(twin) = ws.tool_wins[slot] {
+                            if top_kind == ToolWindowKind::Disks {
+                                if let Some(app_tag) = ntfs_nav.open_entry(twin.selected_row) {
+                                    let new_kind = pkg_mgr.install_by_tag(app_tag);
+                                    ws.open_or_focus_tool(new_kind);
+                                    status = pkg_mgr.last_action_msg;
+                                } else {
+                                    if let Some(ref mut w_upd) = ws.tool_wins[slot] {
+                                        w_upd.selected_row = 0;
+                                    }
+                                    status = ntfs_nav.status_msg;
+                                }
+                            } else if let Some(win_kind) = pkg_mgr.handle_row_click(twin.selected_row) {
+                                ws.open_or_focus_tool(win_kind);
+                                status = pkg_mgr.last_action_msg;
+                            } else {
+                                status = pkg_mgr.last_action_msg;
+                            }
+                        }
+                    }
+                } else if let Some((cmd_out, intent, open_tool)) = console.execute_if_not_empty(power.profile) {
                     status = cmd_out;
                     if let Some(tool) = open_tool {
-                        ws.active_tool = tool;
+                        ws.open_or_focus_tool(tool);
                     }
                     match intent {
                         HumanIntent::ActivateGamingRig => {
