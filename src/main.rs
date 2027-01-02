@@ -4,6 +4,7 @@
 mod ai_predictor;
 mod ai_watchdog;
 mod app_dock;
+mod app_icons;
 mod app_registry;
 mod audio_mixer;
 mod battery_health;
@@ -35,6 +36,7 @@ mod memory;
 mod multi_display;
 mod neural_accelerator;
 mod neural_command;
+mod ntfs_reader;
 mod ota_updater;
 mod pkg_fetcher;
 mod plugin_bus;
@@ -65,6 +67,8 @@ mod workspaces;
 use ai_predictor::AiWorkloadPredictor;
 use ai_watchdog::AutonomousWatchdog;
 use app_dock::UnifiedAppDock;
+use app_registry::AppTargetOs;
+use ntfs_reader::NtfsVolumeNavigator;
 use app_registry::AppPackageManager;
 use audio_mixer::RustAudioMixer;
 use battery_health::SmartBatteryGuard;
@@ -163,6 +167,8 @@ fn main() -> Status {
     let mut dock = UnifiedAppDock::new();
     let mut pkg_mgr = AppPackageManager::new();
     let _ = pkg_mgr.scan_real_disks();
+    let mut ntfs_nav = NtfsVolumeNavigator::new();
+    let _ = ntfs_nav.scan_all_block_devices();
     let mut ws = WindowWorkspaceState::new();
     let vfs = UnifiedVfsBridge::new();
     let mut watchdog = AutonomousWatchdog::new();
@@ -294,18 +300,25 @@ fn main() -> Status {
                 ws.context_menu.visible = false;
             }
 
-            if !handled && ws.active_tool != ToolWindowKind::None {
+                        if !handled && ws.active_tool != ToolWindowKind::None {
                 if ptr.x >= ws.tool_x + 430 && ptr.x <= ws.tool_x + 456 && ptr.y >= ws.tool_y && ptr.y <= ws.tool_y + 26 {
                     ws.active_tool = ToolWindowKind::None;
                     handled = true;
-                } else if ws.active_tool == ToolWindowKind::Disks
-                    && ptr.x >= ws.tool_x + 14
-                    && ptr.x <= ws.tool_x + 224
-                    && ptr.y >= ws.tool_y + 150
-                    && ptr.y <= ws.tool_y + 185
-                {
-                    status = pkg_mgr.scan_real_disks();
-                    handled = true;
+                } else if ws.active_tool == ToolWindowKind::Disks {
+                    if ptr.x >= ws.tool_x + 14 && ptr.x <= ws.tool_x + 210 && ptr.y >= ws.tool_y + 185 && ptr.y <= ws.tool_y + 215 {
+                        status = ntfs_nav.scan_all_block_devices();
+                        let _ = pkg_mgr.scan_real_disks();
+                        handled = true;
+                    } else if ptr.x >= ws.tool_x + 14 && ptr.x <= ws.tool_x + 440 && ptr.y >= ws.tool_y + 34 && ptr.y <= ws.tool_y + 180 {
+                        let row = ((ptr.y - (ws.tool_y + 34)) / 24) as usize;
+                        if let Some(app_tag) = ntfs_nav.open_entry(row) {
+                            ws.active_tool = pkg_mgr.install_by_tag(app_tag);
+                            status = pkg_mgr.last_action_msg;
+                        } else {
+                            status = ntfs_nav.status_msg;
+                        }
+                        handled = true;
+                    }
                 } else if ws.active_tool == ToolWindowKind::Browser
                     && ptr.x >= ws.tool_x + 10
                     && ptr.x <= ws.tool_x + 445
@@ -313,10 +326,39 @@ fn main() -> Status {
                     && ptr.y <= ws.tool_y + 195
                 {
                     let row = ((ptr.y - (ws.tool_y + 34)) / 26) as usize;
-                    status = pkg_mgr.toggle_install_app(row);
+                    if let Some(win_kind) = pkg_mgr.handle_row_click(row) {
+                        ws.active_tool = win_kind;
+                    }
+                    status = pkg_mgr.last_action_msg;
                     handled = true;
                 }
             }
+
+            // Клік по графічних плитках програм на робочому столі Головної ОС
+            if !handled && ws.main_desktop_os.is_some() && ptr.y >= 24 && ptr.y <= 78 && ptr.x >= 24 {
+                if let Some(m_idx) = ws.main_desktop_os {
+                    let target_os = match m_idx {
+                        0 => AppTargetOs::Windows,
+                        1 => AppTargetOs::Linux,
+                        _ => AppTargetOs::Android,
+                    };
+                    let slot = ((ptr.x - 24) / 72) as usize;
+                    let mut count = 0usize;
+                    for i in 0..6 {
+                        let app = pkg_mgr.apps[i];
+                        if app.os == target_os && app.is_installed {
+                            if count == slot {
+                                ws.active_tool = app.window_kind;
+                                status = app.name;
+                                handled = true;
+                                break;
+                            }
+                            count += 1;
+                        }
+                    }
+                }
+            }
+
 
 
             if !handled && ptr.y >= sh - 34 {
@@ -401,6 +443,7 @@ fn main() -> Status {
             if let Ok((rw, rh)) = Compositor::render_desktop(
                 &ws,
                 &pkg_mgr,
+                &ntfs_nav,
                 active,
                 console.current_input(),
                 status,
