@@ -206,6 +206,57 @@ pub fn draw_hq_app_icon(buf: &mut [BltPixel], sw: usize, sh: usize, kind: AppIco
                 }
             }
         }
+/// Малює фірмовий неоново-блакитний трикутний курсор зі світінням (як на ескізі)
+pub fn draw_neon_cursor(buf: &mut [BltPixel], sw: usize, sh: usize, cx: i32, cy: i32) {
+    // 18 рядків векторної маски стрілки-бумеранга (0 = прозоро, 1 = неонове світіння, 2 = яскравий контур, 3 = темне ядро)
+    const CURSOR_MAP: [&[u8]; 18] = [
+        b"1200000000000000",
+        b"1222000000000000",
+        b"1232220000000000",
+        b"1233322200000000",
+        b"1233333222000000",
+        b"0123333332220000",
+        b"0123333333322200",
+        b"0123333333333221",
+        b"0012333333322210",
+        b"0012333322211000",
+        b"0012333211000000",
+        b"0001233210000000",
+        b"0001232100000000",
+        b"0001232100000000",
+        b"0000122100000000",
+        b"0000121000000000",
+        b"0000121000000000",
+        b"0000010000000000",
+    ];
+
+    let glow = BltPixel::new(14, 116, 180);
+    let edge = BltPixel::new(125, 225, 255);
+    let core = BltPixel::new(10, 18, 34);
+
+    for (ry, row_bytes) in CURSOR_MAP.iter().enumerate() {
+        let py = cy + (ry as i32);
+        if py < 0 || py >= (sh as i32) {
+            continue;
+        }
+        let row_offset = (py as usize) * sw;
+        for (rx, &cell) in row_bytes.iter().enumerate() {
+            if cell == b'0' {
+                continue;
+            }
+            let px = cx + (rx as i32);
+            if px < 0 || px >= (sw as i32) {
+                continue;
+            }
+            let idx = row_offset + (px as usize);
+            buf[idx] = match cell {
+                b'1' => blend_pixel(buf[idx], glow, 130),
+                b'2' => edge,
+                _ => blend_pixel(buf[idx], core, 220),
+            };
+        }
+    }
+}
         AppIconKind::OperaLinux => {
             // Гладке об'ємне червоне кільце Opera
             let r_out = 16 * 4;
