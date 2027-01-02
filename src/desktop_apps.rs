@@ -10,7 +10,6 @@ pub struct OsWindowState {
     pub is_maximized: bool,
 }
 
-/// Усі вікна, які можна відкривати поверх робочого столу (включно з реальними програмами!)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolWindowKind {
     None,
@@ -18,10 +17,20 @@ pub enum ToolWindowKind {
     Tips,
     Disks,
     Browser,
-    AppChrome,      // Живе вікно Google Chrome (Windows PE)
-    AppOpera,       // Живе вікно Opera Browser (Linux ELF)
-    AppTerminal,    // Живий Linux Bash Terminal (Linux ELF)
-    AppAndroid,     // Живе вікно Android APK Runtime (Android DEX)
+    AppChrome,
+    AppOpera,
+    AppTerminal,
+    AppAndroid,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct ToolWindowInstance {
+    pub kind: ToolWindowKind,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub selected_row: usize,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -38,9 +47,12 @@ pub struct WindowWorkspaceState {
     pub resizing_os: Option<usize>,
     pub drag_offset_x: i32,
     pub drag_offset_y: i32,
-    pub active_tool: ToolWindowKind,
-    pub tool_x: i32,
-    pub tool_y: i32,
+
+    // Повноцінний багатовіконний стек для утиліт і програм (до 6 вікон одночасно!)
+    pub tool_wins: [Option<ToolWindowInstance>; 6],
+    pub focused_tool: Option<usize>,
+    pub dragging_tool: Option<usize>,
+
     pub context_menu: ContextMenuState,
     pub initialized: bool,
 }
@@ -58,9 +70,9 @@ impl WindowWorkspaceState {
             resizing_os: None,
             drag_offset_x: 0,
             drag_offset_y: 0,
-            active_tool: ToolWindowKind::None,
-            tool_x: 160,
-            tool_y: 100,
+            tool_wins: [None; 6],
+            focused_tool: None,
+            dragging_tool: None,
             context_menu: ContextMenuState { visible: false, x: 0, y: 0 },
             initialized: false,
         }
@@ -75,9 +87,78 @@ impl WindowWorkspaceState {
         self.os_wins[0] = OsWindowState { x: 16, y: 20, w: col_w, h: win_h, is_minimized: false, is_maximized: false };
         self.os_wins[1] = OsWindowState { x: 32 + col_w, y: 20, w: col_w, h: win_h, is_minimized: false, is_maximized: false };
         self.os_wins[2] = OsWindowState { x: 48 + col_w * 2, y: 20, w: col_w, h: win_h, is_minimized: false, is_maximized: false };
-        self.tool_x = (sw - 460) / 2;
-        self.tool_y = (sh - 250) / 2;
         self.initialized = true;
+    }
+
+    /// Відкриває нове вікно поруч з іншими (каскадом) або фокусує вже відкрите!
+    pub fn open_or_focus_tool(&mut self, kind: ToolWindowKind) {
+        if kind == ToolWindowKind::None {
+            return;
+        }
+        // 1. Якщо таке вікно вже відкрите — просто переносимо фокус на нього
+        let mut i = 0;
+        while i < 6 {
+            if let Some(win) = self.tool_wins[i] {
+                if win.kind == kind {
+                    self.focused_tool = Some(i);
+                    return;
+                }
+            }
+            i += 1;
+        }
+        // 2. Шукаємо вільний слот і відкриваємо каскадом зі зміщенням +34px
+        let mut slot = 0;
+        while slot < 6 {
+            if self.tool_wins[slot].is_none() {
+                let offset = (slot as i32) * 34;
+                self.tool_wins[slot] = Some(ToolWindowInstance {
+                    kind,
+                    x: 90 + offset,
+                    y: 65 + offset,
+                    w: 460,
+                    h: 256,
+                    selected_row: 0,
+                });
+                self.focused_tool = Some(slot);
+                return;
+            }
+            slot += 1;
+        }
+        // Якщо всі 6 слотів зайняті — оновлюємо 0-й слот
+        self.tool_wins[0] = Some(ToolWindowInstance {
+            kind,
+            x: 110,
+            y: 80,
+            w: 460,
+            h: 256,
+            selected_row: 0,
+        });
+        self.focused_tool = Some(0);
+    }
+
+    pub fn close_tool(&mut self, slot: usize) {
+        if slot < 6 {
+            self.tool_wins[slot] = None;
+            if self.focused_tool == Some(slot) {
+                self.focused_tool = None;
+                let mut i = 0;
+                while i < 6 {
+                    if self.tool_wins[i].is_some() {
+                        self.focused_tool = Some(i);
+                    }
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    pub fn top_tool_kind(&self) -> ToolWindowKind {
+        if let Some(slot) = self.focused_tool {
+            if let Some(win) = self.tool_wins[slot] {
+                return win.kind;
+            }
+        }
+        ToolWindowKind::None
     }
 
     pub fn toggle_main_desktop(&mut self, idx: usize) -> &'static str {
