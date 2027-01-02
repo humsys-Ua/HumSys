@@ -1,6 +1,5 @@
 #![allow(dead_code)]
 
-/// Стан кожного вікна операційної системи (вільні координати та режими)
 #[derive(Debug, Clone, Copy)]
 pub struct OsWindowState {
     pub x: i32,
@@ -11,17 +10,20 @@ pub struct OsWindowState {
     pub is_maximized: bool,
 }
 
-/// Яке службове вікно зараз відкрите поверх робочого столу
+/// Усі вікна, які можна відкривати поверх робочого столу (включно з реальними програмами!)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolWindowKind {
     None,
-    Console, // Окреме вікно консолі
-    Tips,    // Вікно зі списком усіх порад
-    Disks,   // Менеджер дисків і розділів
-    Browser, // Браузер завантаження бібліотек і ресурсів
+    Console,
+    Tips,
+    Disks,
+    Browser,
+    AppChrome,      // Живе вікно Google Chrome (Windows PE)
+    AppOpera,       // Живе вікно Opera Browser (Linux ELF)
+    AppTerminal,    // Живий Linux Bash Terminal (Linux ELF)
+    AppAndroid,     // Живе вікно Android APK Runtime (Android DEX)
 }
 
-/// Стан контекстного меню правої кнопки миші (RMB)
 #[derive(Debug, Clone, Copy)]
 pub struct ContextMenuState {
     pub visible: bool,
@@ -31,9 +33,9 @@ pub struct ContextMenuState {
 
 pub struct WindowWorkspaceState {
     pub os_wins: [OsWindowState; 3],
-    pub main_desktop_os: Option<usize>, // Яка ОС зараз розгорнута як головний робочий стіл
-    pub dragging_os: Option<usize>,     // Яке вікно зараз тягнуть мишею за заголовок
-    pub resizing_os: Option<usize>,     // Якому вікну зараз змінюють розмір за кут
+    pub main_desktop_os: Option<usize>,
+    pub dragging_os: Option<usize>,
+    pub resizing_os: Option<usize>,
     pub drag_offset_x: i32,
     pub drag_offset_y: i32,
     pub active_tool: ToolWindowKind,
@@ -57,14 +59,13 @@ impl WindowWorkspaceState {
             drag_offset_x: 0,
             drag_offset_y: 0,
             active_tool: ToolWindowKind::None,
-            tool_x: 180,
-            tool_y: 120,
+            tool_x: 160,
+            tool_y: 100,
             context_menu: ContextMenuState { visible: false, x: 0, y: 0 },
             initialized: false,
         }
     }
 
-    /// Початково адаптує стартові вікна під роздільну здатність екрана
     pub fn ensure_layout(&mut self, sw: i32, sh: i32) {
         if self.initialized || sw < 640 || sh < 480 {
             return;
@@ -74,12 +75,11 @@ impl WindowWorkspaceState {
         self.os_wins[0] = OsWindowState { x: 16, y: 20, w: col_w, h: win_h, is_minimized: false, is_maximized: false };
         self.os_wins[1] = OsWindowState { x: 32 + col_w, y: 20, w: col_w, h: win_h, is_minimized: false, is_maximized: false };
         self.os_wins[2] = OsWindowState { x: 48 + col_w * 2, y: 20, w: col_w, h: win_h, is_minimized: false, is_maximized: false };
-        self.tool_x = (sw - 420) / 2;
-        self.tool_y = (sh - 240) / 2;
+        self.tool_x = (sw - 460) / 2;
+        self.tool_y = (sh - 250) / 2;
         self.initialized = true;
     }
 
-    /// Робить обрану ОС головним робочим столом на весь екран (а інші залишаються плаваючими поверх)
     pub fn toggle_main_desktop(&mut self, idx: usize) -> &'static str {
         if self.main_desktop_os == Some(idx) {
             self.main_desktop_os = None;
@@ -88,9 +88,9 @@ impl WindowWorkspaceState {
             self.main_desktop_os = Some(idx);
             self.os_wins[idx].is_minimized = false;
             match idx {
-                0 => "MAIN DESKTOP: WINDOWS PE FULLSCREEN",
-                1 => "MAIN DESKTOP: LINUX ELF FULLSCREEN",
-                _ => "MAIN DESKTOP: ANDROID DEX FULLSCREEN",
+                0 => "MAIN DESKTOP: WINDOWS PE",
+                1 => "MAIN DESKTOP: LINUX ELF",
+                _ => "MAIN DESKTOP: ANDROID DEX",
             }
         }
     }
