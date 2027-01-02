@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use core::ffi::c_void;
-use uefi::boot::{self, SearchType};
+use uefi::boot::{self, OpenProtocolAttributes, OpenProtocolParams, SearchType};
 use uefi::proto::console::pointer::Pointer;
 use uefi::proto::unsafe_protocol;
 use uefi::{Guid, Identify, Status};
@@ -53,6 +53,8 @@ pub struct PointerFrame {
 pub struct MouseToTouchBridge {
     pub cursor_x: i32,
     pub cursor_y: i32,
+    accum_x: i32,
+    accum_y: i32,
     was_left: bool,
     was_right: bool,
     initialized: bool,
@@ -63,6 +65,8 @@ impl MouseToTouchBridge {
         Self {
             cursor_x: start_x,
             cursor_y: start_y,
+            accum_x: 0,
+            accum_y: 0,
             was_left: false,
             was_right: false,
             initialized: false,
@@ -73,23 +77,21 @@ impl MouseToTouchBridge {
         if self.initialized {
             return;
         }
-        // Підключаємо всі контролери (USB XHCI/UHCI/EHCI та HID)
         if let Ok(all_handles) = boot::locate_handle_buffer(SearchType::AllHandles) {
             for &h in all_handles.iter() {
                 let _ = boot::connect_controller(h, None, None, true);
             }
         }
-        // Обов'язковий Reset усіх знайдених AbsolutePointer та SimplePointer
         if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&ABS_POINTER_GUID)) {
             for &handle in handles.iter() {
                 if let Ok(mut iface) = unsafe {
                     boot::open_protocol::<AbsPointerProtocol>(
-                        boot::OpenProtocolParams {
+                        OpenProtocolParams {
                             handle,
                             agent: boot::image_handle(),
                             controller: None,
                         },
-                        boot::OpenProtocolAttributes::GetProtocol,
+                        OpenProtocolAttributes::GetProtocol,
                     )
                 } {
                     let proto_ptr: *mut AbsPointerProtocol = &mut *iface;
@@ -101,7 +103,16 @@ impl MouseToTouchBridge {
         }
         if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&Pointer::GUID)) {
             for &handle in handles.iter() {
-                if let Ok(mut ptr) = boot::open_protocol_exclusive::<Pointer>(handle) {
+                if let Ok(mut ptr) = unsafe {
+                    boot::open_protocol::<Pointer>(
+                        OpenProtocolParams {
+                            handle,
+                            agent: boot::image_handle(),
+                            controller: None,
+                        },
+                        OpenProtocolAttributes::GetProtocol,
+                    )
+                } {
                     let _ = ptr.reset(false);
                 }
             }
@@ -116,17 +127,17 @@ impl MouseToTouchBridge {
         let mut left_now = self.was_left;
         let mut right_now = self.was_right;
 
-        // 1. Опитуємо всі AbsolutePointer (usb-tablet у QEMU та тачпади ноутбуків)
+        // 1. Опитуємо AbsolutePointer (usb-tablet у QEMU / сенсорні екрани)
         if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&ABS_POINTER_GUID)) {
             for &handle in handles.iter() {
                 if let Ok(mut iface) = unsafe {
                     boot::open_protocol::<AbsPointerProtocol>(
-                        boot::OpenProtocolParams {
+                        OpenProtocolParams {
                             handle,
                             agent: boot::image_handle(),
                             controller: None,
                         },
-                        boot::OpenProtocolAttributes::GetProtocol,
+                        OpenProtocolAttributes::GetProtocol,
                     )
                 } {
                     let proto_ptr: *mut AbsPointerProtocol = &mut *iface;
@@ -165,24 +176,47 @@ impl MouseToTouchBridge {
             }
         }
 
-        // 2. Паралельно опитуємо SimplePointer (PS/2 або USB Boot Mouse)
+        // 2. Опитуємо SimplePointer (тачпад ноутбука Lenovo та USB-миша)
         if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&Pointer::GUID)) {
             for &handle in handles.iter() {
-                if let Ok(mut pointer) = boot::open_protocol_exclusive::<Pointer>(handle) {
+                if let Ok(mut pointer) = unsafe {
+                    boot::open_protocol::<Pointer>(
+                        OpenProtocolParams {
+                            handle,
+                            agent: boot::image_handle(),
+                            controller: None,
+                        },
+                        OpenProtocolAttributes::GetProtocol,
+                    )
+                } {
+                    let res_x = pointer.mode().resolution[0].max(1) as i32;
+                    let res_y = pointer.mode().resolution[1].max(1) as i32;
+
                     if let Ok(Some(state)) = pointer.read_state() {
-                        let dx = (state.relative_movement[0] / 2048) as i32;
-                        let dy = (state.relative_movement[1] / 2048) as i32;
+                        let raw_x = state.relative_movement[0];
+                        let raw_y = state.relative_movement[1];
+
+                        // Адаптивне масштабування: якщо resolution великий (напр. 65536), ділимо на нього,
+                        // якщо дрібний (1..16 на тачпаді Lenovo) — рухаємо плавно з високою чутливістю!
+                        let scale_x = if res_x > 256 { res_x / 8 } else { 2 };
+                        let scale_y = if res_y > 256 { res_y / 8 } else { 2 };
+
+                        self.accum_x += raw_x;
+                        self.accum_y += raw_y;
+
+                        let dx = self.accum_x / scale_x;
+                        let dy = self.accum_y / scale_y;
+
+                        self.accum_x %= scale_x;
+                        self.accum_y %= scale_y;
+
                         if dx != 0 || dy != 0 {
                             self.cursor_x = (self.cursor_x + dx).clamp(0, screen_w.saturating_sub(8));
                             self.cursor_y = (self.cursor_y + dy).clamp(0, screen_h.saturating_sub(8));
                             moved = true;
                         }
-                        if state.button[0] {
-                            left_now = true;
-                        }
-                        if state.button[1] {
-                            right_now = true;
-                        }
+                        left_now = state.button[0];
+                        right_now = state.button[1];
                     }
                 }
             }
