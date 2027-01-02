@@ -4,7 +4,7 @@ use core::ffi::c_void;
 use uefi::boot::{self, SearchType};
 use uefi::proto::console::pointer::Pointer;
 use uefi::proto::unsafe_protocol;
-use uefi::{Guid, Status};
+use uefi::{Guid, Identify, Status};
 
 const ABS_POINTER_GUID: Guid = Guid::from_bytes([
     0x2B, 0xD3, 0x59, 0x8D, 0x55, 0xC6, 0xE9, 0x4A,
@@ -55,7 +55,7 @@ pub struct MouseToTouchBridge {
     pub cursor_y: i32,
     was_left: bool,
     was_right: bool,
-    usb_connected: bool,
+    initialized: bool,
 }
 
 impl MouseToTouchBridge {
@@ -65,27 +65,58 @@ impl MouseToTouchBridge {
             cursor_y: start_y,
             was_left: false,
             was_right: false,
-            usb_connected: false,
+            initialized: false,
         }
     }
 
-    pub fn poll_pointer(&mut self, screen_w: i32, screen_h: i32) -> PointerFrame {
-        // Примусово ініціалізуємо всі USB HID пристрої при першому опитуванні
-        if !self.usb_connected {
-            if let Ok(all_handles) = boot::locate_handle_buffer(SearchType::AllHandles) {
-                for &h in all_handles.iter() {
-                    let _ = boot::connect_controller(h, None, None, true);
+    fn init_hardware(&mut self) {
+        if self.initialized {
+            return;
+        }
+        // Підключаємо всі контролери (USB XHCI/UHCI/EHCI та HID)
+        if let Ok(all_handles) = boot::locate_handle_buffer(SearchType::AllHandles) {
+            for &h in all_handles.iter() {
+                let _ = boot::connect_controller(h, None, None, true);
+            }
+        }
+        // Обов'язковий Reset усіх знайдених AbsolutePointer та SimplePointer
+        if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&ABS_POINTER_GUID)) {
+            for &handle in handles.iter() {
+                if let Ok(mut iface) = unsafe {
+                    boot::open_protocol::<AbsPointerProtocol>(
+                        boot::OpenProtocolParams {
+                            handle,
+                            agent: boot::image_handle(),
+                            controller: None,
+                        },
+                        boot::OpenProtocolAttributes::GetProtocol,
+                    )
+                } {
+                    let proto_ptr: *mut AbsPointerProtocol = &mut *iface;
+                    unsafe {
+                        let _ = ((*proto_ptr).reset)(proto_ptr, false);
+                    }
                 }
             }
-            self.usb_connected = true;
         }
+        if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&Pointer::GUID)) {
+            for &handle in handles.iter() {
+                if let Ok(mut ptr) = boot::open_protocol_exclusive::<Pointer>(handle) {
+                    let _ = ptr.reset(false);
+                }
+            }
+        }
+        self.initialized = true;
+    }
+
+    pub fn poll_pointer(&mut self, screen_w: i32, screen_h: i32) -> PointerFrame {
+        self.init_hardware();
 
         let mut moved = false;
         let mut left_now = self.was_left;
         let mut right_now = self.was_right;
-        let mut got_abs = false;
 
-        // 1. Перебираємо УСІ протоколи AbsolutePointer (знайде саме usb-tablet у QEMU)
+        // 1. Опитуємо всі AbsolutePointer (usb-tablet у QEMU та тачпади ноутбуків)
         if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&ABS_POINTER_GUID)) {
             for &handle in handles.iter() {
                 if let Ok(mut iface) = unsafe {
@@ -107,26 +138,26 @@ impl MouseToTouchBridge {
                             active_buttons: 0,
                         };
                         if ((*proto_ptr).get_state)(proto_ptr, &mut state) == Status::SUCCESS {
-                            let mode = &*(*proto_ptr).mode;
-                            if mode.abs_max_x > mode.abs_min_x && mode.abs_max_y > mode.abs_min_y {
-                                got_abs = true;
-                                let max_x = (mode.abs_max_x - mode.abs_min_x) as i64;
-                                let max_y = (mode.abs_max_y - mode.abs_min_y) as i64;
+                            let mode_ptr = (*proto_ptr).mode;
+                            if !mode_ptr.is_null() {
+                                let mode = &*mode_ptr;
+                                let max_x = mode.abs_max_x.saturating_sub(mode.abs_min_x);
+                                let max_y = mode.abs_max_y.saturating_sub(mode.abs_min_y);
+                                if max_x > 0 && max_y > 0 {
+                                    let rel_x = state.current_x.saturating_sub(mode.abs_min_x) as i64;
+                                    let rel_y = state.current_y.saturating_sub(mode.abs_min_y) as i64;
 
-                                let rel_x = state.current_x.saturating_sub(mode.abs_min_x) as i64;
-                                let rel_y = state.current_y.saturating_sub(mode.abs_min_y) as i64;
+                                    let new_x = ((rel_x * (screen_w as i64)) / (max_x as i64)) as i32;
+                                    let new_y = ((rel_y * (screen_h as i64)) / (max_y as i64)) as i32;
 
-                                let new_x = ((rel_x * (screen_w as i64)) / max_x) as i32;
-                                let new_y = ((rel_y * (screen_h as i64)) / max_y) as i32;
-
-                                if new_x != self.cursor_x || new_y != self.cursor_y {
-                                    self.cursor_x = new_x.clamp(0, screen_w.saturating_sub(8));
-                                    self.cursor_y = new_y.clamp(0, screen_h.saturating_sub(8));
-                                    moved = true;
+                                    if new_x != self.cursor_x || new_y != self.cursor_y {
+                                        self.cursor_x = new_x.clamp(0, screen_w.saturating_sub(8));
+                                        self.cursor_y = new_y.clamp(0, screen_h.saturating_sub(8));
+                                        moved = true;
+                                    }
+                                    left_now = (state.active_buttons & 0x1) != 0;
+                                    right_now = (state.active_buttons & 0x2) != 0;
                                 }
-                                left_now = (state.active_buttons & 0x1) != 0;
-                                right_now = (state.active_buttons & 0x2) != 0;
-                                break;
                             }
                         }
                     }
@@ -134,22 +165,23 @@ impl MouseToTouchBridge {
             }
         }
 
-        // 2. Резерв: перебираємо УСІ SimplePointer (PS/2 миша)
-        if !got_abs {
-            if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&<Pointer as uefi::Identify>::GUID)) {
-                for &handle in handles.iter() {
-                    if let Ok(mut pointer) = boot::open_protocol_exclusive::<Pointer>(handle) {
-                        if let Ok(Some(state)) = pointer.read_state() {
-                            let dx = (state.relative_movement[0] / 4096) as i32;
-                            let dy = (state.relative_movement[1] / 4096) as i32;
-                            if dx != 0 || dy != 0 {
-                                self.cursor_x = (self.cursor_x + dx).clamp(0, screen_w.saturating_sub(8));
-                                self.cursor_y = (self.cursor_y + dy).clamp(0, screen_h.saturating_sub(8));
-                                moved = true;
-                            }
-                            left_now = state.button[0];
-                            right_now = state.button[1];
-                            break;
+        // 2. Паралельно опитуємо SimplePointer (PS/2 або USB Boot Mouse)
+        if let Ok(handles) = boot::locate_handle_buffer(SearchType::ByProtocol(&Pointer::GUID)) {
+            for &handle in handles.iter() {
+                if let Ok(mut pointer) = boot::open_protocol_exclusive::<Pointer>(handle) {
+                    if let Ok(Some(state)) = pointer.read_state() {
+                        let dx = (state.relative_movement[0] / 2048) as i32;
+                        let dy = (state.relative_movement[1] / 2048) as i32;
+                        if dx != 0 || dy != 0 {
+                            self.cursor_x = (self.cursor_x + dx).clamp(0, screen_w.saturating_sub(8));
+                            self.cursor_y = (self.cursor_y + dy).clamp(0, screen_h.saturating_sub(8));
+                            moved = true;
+                        }
+                        if state.button[0] {
+                            left_now = true;
+                        }
+                        if state.button[1] {
+                            right_now = true;
                         }
                     }
                 }
