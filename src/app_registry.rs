@@ -2,7 +2,7 @@
 
 use uefi::boot::{self, SearchType};
 use uefi::cstr16;
-use uefi::proto::media::file::{Directory, File, FileAttribute, FileInfo, FileMode};
+use uefi::proto::media::file::{Directory, File, FileAttribute, FileMode};
 use uefi::proto::media::fs::SimpleFileSystem;
 use uefi::Identify;
 
@@ -119,7 +119,7 @@ impl AppPackageManager {
 
     fn scan_directory_files(&mut self, dir: &mut Directory) {
         let mut info_buf = [0u8; 256];
-        while let Ok(Some(info)) = dir.read_entry::<FileInfo>(&mut info_buf) {
+        while let Ok(Some(info)) = dir.read_entry(&mut info_buf) {
             let name = info.file_name().to_u16_slice();
             if name.len() > 2 {
                 self.disk_files_found += 1;
