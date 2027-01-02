@@ -4,6 +4,7 @@
 mod ai_predictor;
 mod ai_watchdog;
 mod app_dock;
+mod app_registry;
 mod audio_mixer;
 mod battery_health;
 mod bio_auth;
@@ -64,6 +65,7 @@ mod workspaces;
 use ai_predictor::AiWorkloadPredictor;
 use ai_watchdog::AutonomousWatchdog;
 use app_dock::UnifiedAppDock;
+use app_registry::AppPackageManager;
 use audio_mixer::RustAudioMixer;
 use battery_health::SmartBatteryGuard;
 use bio_auth::HumanBioAuth;
@@ -159,6 +161,8 @@ fn main() -> Status {
     let _ = fetcher.fetch_for_phantom(and_p);
 
     let mut dock = UnifiedAppDock::new();
+    let mut pkg_mgr = AppPackageManager::new();
+    let _ = pkg_mgr.scan_real_disks();
     let mut ws = WindowWorkspaceState::new();
     let vfs = UnifiedVfsBridge::new();
     let mut watchdog = AutonomousWatchdog::new();
@@ -291,11 +295,29 @@ fn main() -> Status {
             }
 
             if !handled && ws.active_tool != ToolWindowKind::None {
-                if ptr.x >= ws.tool_x + 410 && ptr.x <= ws.tool_x + 436 && ptr.y >= ws.tool_y && ptr.y <= ws.tool_y + 26 {
+                if ptr.x >= ws.tool_x + 430 && ptr.x <= ws.tool_x + 456 && ptr.y >= ws.tool_y && ptr.y <= ws.tool_y + 26 {
                     ws.active_tool = ToolWindowKind::None;
+                    handled = true;
+                } else if ws.active_tool == ToolWindowKind::Disks
+                    && ptr.x >= ws.tool_x + 14
+                    && ptr.x <= ws.tool_x + 224
+                    && ptr.y >= ws.tool_y + 150
+                    && ptr.y <= ws.tool_y + 185
+                {
+                    status = pkg_mgr.scan_real_disks();
+                    handled = true;
+                } else if ws.active_tool == ToolWindowKind::Browser
+                    && ptr.x >= ws.tool_x + 10
+                    && ptr.x <= ws.tool_x + 445
+                    && ptr.y >= ws.tool_y + 34
+                    && ptr.y <= ws.tool_y + 195
+                {
+                    let row = ((ptr.y - (ws.tool_y + 34)) / 26) as usize;
+                    status = pkg_mgr.toggle_install_app(row);
                     handled = true;
                 }
             }
+
 
             if !handled && ptr.y >= sh - 34 {
                 handled = true;
@@ -378,6 +400,7 @@ fn main() -> Status {
             let skin = ChameleonEngine::adapt_to_target(active_target);
             if let Ok((rw, rh)) = Compositor::render_desktop(
                 &ws,
+                &pkg_mgr,
                 active,
                 console.current_input(),
                 status,
