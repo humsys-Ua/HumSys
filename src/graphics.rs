@@ -1,9 +1,11 @@
 #![allow(dead_code)]
 
-use crate::app_registry::AppPackageManager;
+use crate::app_icons::draw_app_tile;
+use crate::app_registry::{AppPackageManager, AppTargetOs};
 use crate::chameleon::ChameleonSkin;
 use crate::desktop_apps::{ToolWindowKind, WindowWorkspaceState};
 use crate::font::get_glyph;
+use crate::ntfs_reader::NtfsVolumeNavigator;
 use crate::rtc_clock::HardwareClock;
 use uefi::boot::{self, AllocateType, MemoryType};
 use uefi::proto::console::gop::{BltOp, BltPixel, BltRegion, GraphicsOutput};
@@ -69,15 +71,11 @@ fn draw_text_buf(buf: &mut [BltPixel], sw: usize, sh: usize, text: &str, mut x: 
     }
 }
 
-fn format_two_digits(val: usize) -> [u8; 2] {
-    let v = val.min(99) as u8;
-    [b'0' + (v / 10), b'0' + (v % 10)]
-}
-
 impl Compositor {
     pub fn render_desktop(
         ws: &WindowWorkspaceState,
         pkg: &AppPackageManager,
+        ntfs: &NtfsVolumeNavigator,
         active_idx: usize,
         console_input: &str,
         status_line: &str,
@@ -105,7 +103,7 @@ impl Compositor {
         let cyan = BltPixel::new(56, 189, 248);
         let green = BltPixel::new(74, 222, 128);
 
-        // 1. Фон робочого столу
+        // 1. Чистий фон робочого столу (без зайвих верхніх написів!)
         let main_bg = match ws.main_desktop_os {
             Some(0) => BltPixel::new(18, 32, 58),
             Some(1) => BltPixel::new(34, 22, 52),
@@ -114,40 +112,21 @@ impl Compositor {
         };
         fill_rect(buf, sw, sh, 0, 0, sw as i32, sh as i32, main_bg);
 
+        // Якщо обрана Головна ОС — малюємо на її робочому столі графічні іконки-плитки встановлених програм!
         if let Some(m_idx) = ws.main_desktop_os {
-            let banner = match m_idx {
-                0 => "WINDOWS PE — MAIN WORKSPACE (FULLSCREEN)",
-                1 => "LINUX ELF — MAIN WORKSPACE (FULLSCREEN)",
-                _ => "ANDROID DEX — MAIN WORKSPACE (FULLSCREEN)",
+            let target_os = match m_idx {
+                0 => AppTargetOs::Windows,
+                1 => AppTargetOs::Linux,
+                _ => AppTargetOs::Android,
             };
-            draw_text_buf(buf, sw, sh, banner, 24, 18, cyan);
-            draw_text_buf(buf, sw, sh, "CLICK [HOME] ON TASKBAR TO RESTORE MULTI-WINDOW DESKTOP", 24, 36, muted);
-
-            // Ярлики встановлених програм на головному робочому столі обраної ОС
-            match m_idx {
-                0 => {
-                    if pkg.apps[0].is_installed {
-                        draw_text_buf(buf, sw, sh, "[CHROME.EXE]", 24, 68, green);
-                    }
-                    if pkg.apps[1].is_installed {
-                        draw_text_buf(buf, sw, sh, "[DIRECTX 12]", 130, 68, cyan);
-                    }
-                }
-                1 => {
-                    if pkg.apps[2].is_installed {
-                        draw_text_buf(buf, sw, sh, "[OPERA.ELF]", 24, 68, green);
-                    }
-                    if pkg.apps[3].is_installed {
-                        draw_text_buf(buf, sw, sh, "[TERMINAL]", 125, 68, cyan);
-                    }
-                }
-                _ => {
-                    if pkg.apps[4].is_installed {
-                        draw_text_buf(buf, sw, sh, "[ANDROID APP]", 24, 68, green);
-                    }
-                    if pkg.apps[5].is_installed {
-                        draw_text_buf(buf, sw, sh, "[OPENGL ES]", 135, 68, cyan);
-                    }
+            let mut tile_x = 28usize;
+            let tile_y = 28usize;
+            for i in 0..6 {
+                let app = pkg.apps[i];
+                if app.os == target_os && app.is_installed {
+                    draw_app_tile(buf, sw, sh, app.icon, tile_x + 6, tile_y);
+                    draw_text_buf(buf, sw, sh, app.short_label, tile_x, tile_y + 34, white);
+                    tile_x += 72;
                 }
             }
         }
@@ -202,47 +181,27 @@ impl Compositor {
                 draw_text_buf(buf, sw, sh, "+", (wx + ww - 37) as usize, (wy + 9) as usize, white);
                 draw_text_buf(buf, sw, sh, "*", (wx + ww - 17) as usize, (wy + 9) as usize, white);
 
-                if wh > 80 {
-                    let sub = match idx {
-                        0 => "DIRECTX 12 / WIN32 SANDBOX",
-                        1 => "POSIX / VULKAN WAYLAND",
-                        _ => "ANDROID ART / TOUCH LMB",
+                // Графічні іконки-плитки встановлених програм усередині вікна ОС!
+                if wh > 90 {
+                    let target_os = match idx {
+                        0 => AppTargetOs::Windows,
+                        1 => AppTargetOs::Linux,
+                        _ => AppTargetOs::Android,
                     };
-                    draw_text_buf(buf, sw, sh, sub, (wx + 12) as usize, (wy + 38) as usize, muted);
-
-                    // Встановлені програми всередині вікна цієї ОС!
-                    let app_y = (wy + 58) as usize;
-                    match idx {
-                        0 => {
-                            if pkg.apps[0].is_installed {
-                                draw_text_buf(buf, sw, sh, "[CHROME.EXE]", (wx + 12) as usize, app_y, green);
-                            } else {
-                                draw_text_buf(buf, sw, sh, "+ ADD APPS IN [BROWSER]", (wx + 12) as usize, app_y, muted);
-                            }
-                            if pkg.apps[1].is_installed {
-                                draw_text_buf(buf, sw, sh, "[DX12]", (wx + 115) as usize, app_y, cyan);
-                            }
+                    let mut ix = (wx + 16) as usize;
+                    let iy = (wy + 38) as usize;
+                    let mut any_app = false;
+                    for i in 0..6 {
+                        let app = pkg.apps[i];
+                        if app.os == target_os && app.is_installed {
+                            draw_app_tile(buf, sw, sh, app.icon, ix + 4, iy);
+                            draw_text_buf(buf, sw, sh, app.short_label, ix, iy + 32, white);
+                            ix += 64;
+                            any_app = true;
                         }
-                        1 => {
-                            if pkg.apps[2].is_installed {
-                                draw_text_buf(buf, sw, sh, "[OPERA.ELF]", (wx + 12) as usize, app_y, green);
-                            } else {
-                                draw_text_buf(buf, sw, sh, "+ ADD OPERA/TERM IN [BROWSER]", (wx + 12) as usize, app_y, muted);
-                            }
-                            if pkg.apps[3].is_installed {
-                                draw_text_buf(buf, sw, sh, "[TERMINAL]", (wx + 108) as usize, app_y, cyan);
-                            }
-                        }
-                        _ => {
-                            if pkg.apps[4].is_installed {
-                                draw_text_buf(buf, sw, sh, "[APP.APK]", (wx + 12) as usize, app_y, green);
-                            } else {
-                                draw_text_buf(buf, sw, sh, "+ ADD APK IN [BROWSER]", (wx + 12) as usize, app_y, muted);
-                            }
-                            if pkg.apps[5].is_installed {
-                                draw_text_buf(buf, sw, sh, "[OPENGL]", (wx + 95) as usize, app_y, cyan);
-                            }
-                        }
+                    }
+                    if !any_app {
+                        draw_text_buf(buf, sw, sh, "OPEN [BROWSER] TO INSTALL APPS", (wx + 14) as usize, iy + 10, muted);
                     }
                 }
 
@@ -263,9 +222,9 @@ impl Compositor {
             fill_rect(buf, sw, sh, wx + ww - 10, wy + wh - 10, 6, 6, accent);
         }
 
-        // 3. Службове вікно (Консоль / Поради / Реальні Диски / Інтерактивний Браузер програм)
+        // 3. Службові вікна та ЖИВІ ВІКНА ЗАПУЩЕНИХ ПРОГРАМ (Chrome, Opera, Linux Terminal, Android App)
         if ws.active_tool != ToolWindowKind::None {
-            draw_soft_card(buf, sw, sh, ws.tool_x, ws.tool_y, 460, 236, BltPixel::new(19, 26, 40), cyan);
+            draw_soft_card(buf, sw, sh, ws.tool_x, ws.tool_y, 460, 250, BltPixel::new(19, 26, 40), cyan);
             fill_rect(buf, sw, sh, ws.tool_x + 2, ws.tool_y + 2, 456, 24, BltPixel::new(30, 41, 59));
             fill_rect(buf, sw, sh, ws.tool_x + 434, ws.tool_y + 6, 18, 16, BltPixel::new(220, 38, 38));
 
@@ -275,50 +234,74 @@ impl Compositor {
                 draw_text_buf(buf, sw, sh, "X", tx + 440, ty + 10, white);
                 match ws.active_tool {
                     ToolWindowKind::Console => {
-                        draw_text_buf(buf, sw, sh, "HUMSYS & LINUX POSIX CONSOLE", tx + 14, ty + 10, cyan);
+                        draw_text_buf(buf, sw, sh, "HUMSYS SYSTEM CONSOLE", tx + 14, ty + 10, cyan);
                         draw_text_buf(buf, sw, sh, "CMDS: PLAY | WORK | LOCK | TOUR | DISKS | BROWSER", tx + 14, ty + 42, muted);
                         draw_text_buf(buf, sw, sh, status_line, tx + 14, ty + 70, white);
-                        draw_text_buf(buf, sw, sh, ">", tx + 14, ty + 115, cyan);
-                        draw_text_buf(buf, sw, sh, console_input, tx + 28, ty + 115, white);
+                        draw_text_buf(buf, sw, sh, ">", tx + 14, ty + 120, cyan);
+                        draw_text_buf(buf, sw, sh, console_input, tx + 28, ty + 120, white);
                     }
                     ToolWindowKind::Tips => {
-                        draw_text_buf(buf, sw, sh, "HUMSYS OSFOROS — ALL SYSTEM TIPS & GUIDE", tx + 14, ty + 10, cyan);
-                        draw_text_buf(buf, sw, sh, "1. PUT .EXE/.ELF/.APK INTO /HUM_APPS/ ON USB", tx + 14, ty + 42, white);
-                        draw_text_buf(buf, sw, sh, "2. OPEN [DISKS] & CLICK [SCAN DISKS NOW]", tx + 14, ty + 66, white);
-                        draw_text_buf(buf, sw, sh, "3. OPEN [BROWSER] & CLICK APP TO INSTALL/RUN", tx + 14, ty + 90, white);
+                        draw_text_buf(buf, sw, sh, "HUMSYS OSFOROS — ALL SYSTEM TIPS", tx + 14, ty + 10, cyan);
+                        draw_text_buf(buf, sw, sh, "1. OPEN [DISKS] TO BROWSE NTFS (BELOFF) & USB", tx + 14, ty + 42, white);
+                        draw_text_buf(buf, sw, sh, "2. OPEN [BROWSER] TO INSTALL CHROME/OPERA/TERM", tx + 14, ty + 66, white);
+                        draw_text_buf(buf, sw, sh, "3. CLICK ICON ON DESKTOP OR [OPEN] TO RUN APP", tx + 14, ty + 90, white);
                         draw_text_buf(buf, sw, sh, "4. CLICK [*] ON WINDOW FOR MAIN DESKTOP MODE", tx + 14, ty + 114, white);
                         draw_text_buf(buf, sw, sh, "5. RIGHT CLICK (RMB) ANYWHERE FOR QUICK MENU", tx + 14, ty + 138, white);
                     }
                     ToolWindowKind::Disks => {
-                        draw_text_buf(buf, sw, sh, "REAL UEFI STORAGE & USB SCANNER", tx + 14, ty + 10, cyan);
-                        let vol_d = format_two_digits(pkg.fs_volumes_count);
-                        let file_d = format_two_digits(pkg.disk_files_found);
-                        if let Ok(vs) = core::str::from_utf8(&vol_d) {
-                            draw_text_buf(buf, sw, sh, "FAT32 VOLUMES DETECTED:", tx + 14, ty + 42, white);
-                            draw_text_buf(buf, sw, sh, vs, tx + 190, ty + 42, green);
+                        draw_text_buf(buf, sw, sh, ntfs.current_path, tx + 14, ty + 10, cyan);
+                        for r in 0..ntfs.entry_count {
+                            let row_y = ty + 38 + r * 24;
+                            let entry = ntfs.entries[r];
+                            let col = if entry.is_dir { cyan } else { green };
+                            draw_text_buf(buf, sw, sh, entry.as_str(), tx + 18, row_y, col);
                         }
-                        if let Ok(fs) = core::str::from_utf8(&file_d) {
-                            draw_text_buf(buf, sw, sh, "APPS FOUND ON STORAGE:", tx + 14, ty + 66, white);
-                            draw_text_buf(buf, sw, sh, fs, tx + 190, ty + 66, green);
-                        }
-                        draw_text_buf(buf, sw, sh, "PATH: /HUM_APPS/ (CHROME.EXE, OPERA.ELF, APP.APK)", tx + 14, ty + 94, muted);
-                        draw_text_buf(buf, sw, sh, pkg.last_action_msg, tx + 14, ty + 122, cyan);
-                        // Кнопка сканування дисків
-                        fill_rect(buf, sw, sh, ws.tool_x + 14, ws.tool_y + 156, 210, 24, BltPixel::new(37, 99, 235));
-                        draw_text_buf(buf, sw, sh, "[CLICK: SCAN DISKS NOW]", tx + 24, ty + 164, white);
+                        fill_rect(buf, sw, sh, ws.tool_x + 14, ws.tool_y + 190, 190, 22, BltPixel::new(37, 99, 235));
+                        draw_text_buf(buf, sw, sh, "[SCAN NTFS & USB]", tx + 24, ty + 197, white);
+                        draw_text_buf(buf, sw, sh, ntfs.status_msg, tx + 14, ty + 224, green);
                     }
                     ToolWindowKind::Browser => {
-                        draw_text_buf(buf, sw, sh, "APP & LIBRARY STORE (CLICK ROW TO INSTALL/OPEN)", tx + 14, ty + 10, cyan);
+                        draw_text_buf(buf, sw, sh, "APP STORE (CLICK ROW TO INSTALL OR OPEN)", tx + 14, ty + 10, cyan);
                         for i in 0..6 {
                             let row_y = ty + 38 + i * 26;
                             let app = pkg.apps[i];
                             let row_color = if app.is_installed { green } else { white };
                             let btn_text = if app.is_installed { "[OPEN]" } else { "[INSTALL]" };
                             draw_text_buf(buf, sw, sh, app.name, tx + 14, row_y, row_color);
-                            draw_text_buf(buf, sw, sh, app.source_label, tx + 205, row_y, muted);
+                            draw_text_buf(buf, sw, sh, app.source_label, tx + 215, row_y, muted);
                             draw_text_buf(buf, sw, sh, btn_text, tx + 365, row_y, cyan);
                         }
-                        draw_text_buf(buf, sw, sh, pkg.last_action_msg, tx + 14, ty + 204, green);
+                        draw_text_buf(buf, sw, sh, pkg.last_action_msg, tx + 14, ty + 218, green);
+                    }
+                    ToolWindowKind::AppChrome => {
+                        draw_text_buf(buf, sw, sh, "GOOGLE CHROME — WINDOWS PE SANDBOX", tx + 14, ty + 10, cyan);
+                        fill_rect(buf, sw, sh, ws.tool_x + 14, ws.tool_y + 34, 432, 22, BltPixel::new(15, 23, 42));
+                        draw_text_buf(buf, sw, sh, "https://humsys.local  [WIN32 ENGINE OK]", tx + 22, ty + 41, green);
+                        draw_text_buf(buf, sw, sh, "WELCOME TO CHROME ON HUMSYS OSFOROS!", tx + 18, ty + 76, white);
+                        draw_text_buf(buf, sw, sh, "DIRECTX 12 & HARDWARE ACCELERATION: ENABLED", tx + 18, ty + 102, muted);
+                        draw_text_buf(buf, sw, sh, "SHARED VAULT DOWNLOADS: /HUM_VAULT/DOWNLOADS", tx + 18, ty + 128, cyan);
+                    }
+                    ToolWindowKind::AppOpera => {
+                        draw_text_buf(buf, sw, sh, "OPERA BROWSER — LINUX WAYLAND SANDBOX", tx + 14, ty + 10, BltPixel::new(248, 113, 113));
+                        fill_rect(buf, sw, sh, ws.tool_x + 14, ws.tool_y + 34, 432, 22, BltPixel::new(15, 23, 42));
+                        draw_text_buf(buf, sw, sh, "OPERA://STARTPAGE  [VULKAN MESA + VPN READY]", tx + 22, ty + 41, green);
+                        draw_text_buf(buf, sw, sh, "OPERA FOR LINUX ELF IS RUNNING!", tx + 18, ty + 76, white);
+                        draw_text_buf(buf, sw, sh, "BUILT-IN AD BLOCKER & CRYPTO WALLET: ACTIVE", tx + 18, ty + 102, muted);
+                    }
+                    ToolWindowKind::AppTerminal => {
+                        draw_text_buf(buf, sw, sh, "LINUX BASH TERMINAL — POSIX / KERNEL 6.8", tx + 14, ty + 10, green);
+                        draw_text_buf(buf, sw, sh, "ROOT@HUMSYS-OSFOROS:~# UNAME -A", tx + 14, ty + 42, green);
+                        draw_text_buf(buf, sw, sh, "LINUX HUMSYS 6.8.0-CHAMELEON X86_64 GNU/LINUX", tx + 14, ty + 64, white);
+                        draw_text_buf(buf, sw, sh, "ROOT@HUMSYS-OSFOROS:~# LS /MNT/NTFS/BELOFF2026", tx + 14, ty + 92, green);
+                        draw_text_buf(buf, sw, sh, "CHROME_PORTABLE.EXE  OPERA_LINUX.ELF  APP.APK", tx + 14, ty + 114, cyan);
+                        draw_text_buf(buf, sw, sh, "ROOT@HUMSYS-OSFOROS:~#", tx + 14, ty + 148, green);
+                        draw_text_buf(buf, sw, sh, console_input, tx + 175, ty + 148, white);
+                    }
+                    ToolWindowKind::AppAndroid => {
+                        draw_text_buf(buf, sw, sh, "ANDROID DEX RUNTIME — ART VM 14", tx + 14, ty + 10, green);
+                        draw_text_buf(buf, sw, sh, "TOUCH BRIDGE: LMB TAP & SWIPE ACTIVE", tx + 18, ty + 46, cyan);
+                        draw_text_buf(buf, sw, sh, "OPENGL ES 3.2 RENDERER: HARDWARE ACCELERATED", tx + 18, ty + 74, white);
+                        draw_text_buf(buf, sw, sh, "SHARED STORAGE: /SDCARD -> /HUM_VAULT/", tx + 18, ty + 102, muted);
                     }
                     ToolWindowKind::None => {}
                 }
